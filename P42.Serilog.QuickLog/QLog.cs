@@ -1,14 +1,11 @@
 using System;
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
-using System.Threading;
 
 namespace P42.Serilog.QuickLog
 {
     public static class QLog
     {
-        private static readonly Lock SilentLevelLock = new();
-        
         /*
         /// <summary>
         /// Flagged levels will serialize exceptions as JSON (instead of pretty print)

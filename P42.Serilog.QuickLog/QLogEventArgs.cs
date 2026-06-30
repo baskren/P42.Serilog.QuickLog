@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Text;
 using Serilog.Events;
@@ -49,7 +50,7 @@ namespace P42.Serilog.QuickLog
         // ReSharper disable once UnusedAutoPropertyAccessor.Global
         // ReSharper disable once PropertyCanBeMadeInitOnly.Global
         // ReSharper disable once MemberCanBeProtected.Global
-        public object?[]? Parameters { get; protected set; }
+        public readonly List<object?> Parameters;
         
         /// <summary>
         /// Method that created message
@@ -92,12 +93,11 @@ namespace P42.Serilog.QuickLog
             MessageTemplate = builder.Append(messageTemplate)
                 .Append("{NewLine}{CallerClass}.{CallerMethod}:{CallerLineNumber}{NewLine}{Exception}")
                 .ToString();
-            var list = new System.Collections.Generic.List<object?>(parameters ?? []);
-            list.Insert(0, Title);
-            list.Add(callerClass);
-            list.Add(callerMethod);
-            list.Add(lineNumber);
-            Parameters = list.ToArray();
+            Parameters = new List<object?>(parameters ?? []);
+            Parameters.Insert(0, Title);
+            Parameters.Add(callerClass);
+            Parameters.Add(callerMethod);
+            Parameters.Add(lineNumber);
             CallerClass = callerClass;
             CallerMethod = callerMethod;
             CallerLineNumber= lineNumber;
@@ -105,7 +105,7 @@ namespace P42.Serilog.QuickLog
 
         public LogEvent AsSerilogEvent()
         {
-            if (!global::Serilog.Log.Logger.BindMessageTemplate(MessageTemplate, Parameters, out var parsedTemplate, out var boundProperties))
+            if (!global::Serilog.Log.Logger.BindMessageTemplate(MessageTemplate, Parameters.ToArray(), out var parsedTemplate, out var boundProperties))
             {
                 var exception = new Exception("Cannot acquire Serilog Event");
                 throw exception;
@@ -135,10 +135,6 @@ namespace P42.Serilog.QuickLog
             return textWriter.ToString();
         }
         
-        protected void Write()
-        {
-            QLog.Log(this);
-        }
         
     }
 }

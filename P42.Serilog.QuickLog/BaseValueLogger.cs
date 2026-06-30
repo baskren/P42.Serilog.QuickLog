@@ -16,23 +16,34 @@ namespace P42.Serilog.QuickLog
         {
             get
             {
-                lock (_lock)
+                try
                 {
-                    return _tcs.Task.Status == TaskStatus.RanToCompletion
+                    _semaphore.Wait();
+                    var result = _tcs.Task.Status == TaskStatus.RanToCompletion
                         ? _tcs.Task.Result
                         : field;
+                    return result;
                 }            
+                finally
+                {
+                    _semaphore.Release();
+                }
             }            
             // ReSharper disable once PropertyCanBeMadeInitOnly.Global
             set
             {
-                lock (_lock)
+                try
                 {
+                    _semaphore.Wait();
                     if (Equals(field, value)) return;
                     field = value;
                     Parameters![_valueIndex] = value;
-                    Write();
-                }            
+                    QLog.Log(this);
+                }
+                finally
+                {
+                    _semaphore.Release();
+                }
                 _weakEventManager.RaiseEvent(this, value, nameof(Value));
                 if (_tcs.Task.Status == TaskStatus.Running && IsValueCompletedTest(value))
                     _tcs.TrySetResult(value);
@@ -75,7 +86,8 @@ namespace P42.Serilog.QuickLog
         private CancellationToken CancellationToken { get; }
         private readonly TaskCompletionSource<T?> _tcs;
         private readonly int _valueIndex;
-        private readonly Lock _lock = new Lock();
+        //private readonly Lock _lock = new Lock();
+        private SemaphoreSlim _semaphore = new(1, 1);
         #endregion
 
         
@@ -105,10 +117,8 @@ namespace P42.Serilog.QuickLog
                 _valueIndex = 1;
 
             MessageTemplate = MessageTemplate.Insert(titleIndex, "[{value}]");
-            var list = new List<object?>(Parameters ?? []);
             // ReSharper disable once VirtualMemberCallInConstructor
-            list.Insert(_valueIndex, Value);
-            Parameters = list.ToArray();
+            Parameters.Insert(_valueIndex, Value);
          
             CancellationToken = cancellationToken;
             _tcs = new TaskCompletionSource<T?>(CancellationToken);

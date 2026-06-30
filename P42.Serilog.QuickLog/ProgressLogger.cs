@@ -18,27 +18,11 @@ public class ProgressLogger : BaseValueLogger<double>
     }
 
     // ReSharper disable once MemberCanBePrivate.Global
-    public double CompleteValue
-    {
-        get
-        {
-            lock(_completeValueLock)
-                return field;
-        }
-        // ReSharper disable once PropertyCanBeMadeInitOnly.Global
-        set
-        {
-            lock(_completeValueLock)
-                field = value;
-        }
-    } = 1.0;
+    public readonly double CompleteValue;
         
     #endregion
         
     
-    #region Fields
-    private readonly Lock _completeValueLock = new Lock();
-    #endregion
 
     #region Construction
 #pragma warning disable CA1068
@@ -47,12 +31,15 @@ public class ProgressLogger : BaseValueLogger<double>
         string title, 
         string messageTemplate, 
         object?[]? parameters = null,
+        double startValue = 0,
+        double endValue = 1,
         CancellationToken token = default, 
         string callerClass = "", 
         [CallerMemberName] string callerMethod = "", 
         [CallerLineNumber] int lineNumber = 0) :
-        base(LogLevel.Progress, title, messageTemplate, parameters, 0, token, callerClass, callerMethod, lineNumber)
+        base(LogLevel.Progress, title, messageTemplate, parameters, startValue, token, callerClass, callerMethod, lineNumber)
     {
+        CompleteValue = endValue;
     }
         
 #pragma warning disable CA1068
@@ -60,11 +47,13 @@ public class ProgressLogger : BaseValueLogger<double>
 #pragma warning restore CA1068
         string messageTemplate, 
         object?[]? parameters = null,
+        double startValue = 0,
+        double endValue = 1,
         CancellationToken token = default, 
         string callerClass = "", 
         [CallerMemberName] string callerMethod = "", 
         [CallerLineNumber] int lineNumber = 0) :
-        base(LogLevel.Progress, string.Empty, messageTemplate, parameters, 0, token, callerClass, callerMethod, lineNumber)
+        this(string.Empty, messageTemplate, parameters, startValue, endValue, token, callerClass, callerMethod, lineNumber)
     {
     }
 
