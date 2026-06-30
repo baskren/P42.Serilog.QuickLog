@@ -1,0 +1,182 @@
+using System;
+using System.Collections.Generic;
+using System.Runtime.CompilerServices;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace P42.Serilog.QuickLog
+{
+    public abstract class BaseValueLogger<T> : QLogEventArgs
+    {
+
+        #region Properties
+
+        // ReSharper disable once MemberCanBePrivate.Global
+        public virtual T? Value
+        {
+            get
+            {
+                lock (_lock)
+                {
+                    return _tcs.Task.Status == TaskStatus.RanToCompletion
+                        ? _tcs.Task.Result
+                        : field;
+                }            
+            }            
+            // ReSharper disable once PropertyCanBeMadeInitOnly.Global
+            set
+            {
+                lock (_lock)
+                {
+                    if (Equals(field, value)) return;
+                    field = value;
+                    Parameters![_valueIndex] = value;
+                    Write();
+                }            
+                _weakEventManager.RaiseEvent(this, value, nameof(Value));
+                if (_tcs.Task.Status == TaskStatus.Running && IsValueCompletedTest(value))
+                    _tcs.TrySetResult(value);
+            }
+        }
+
+        // ReSharper disable once MemberCanBePrivate.Global
+        public Task<T?> WaitCompletedAsync() => _tcs.Task;
+
+        // ReSharper disable once MemberCanBePrivate.Global
+        // ReSharper disable once MemberCanBeProtected.Global
+        public ValueLoggerStatus Status
+            =>  _tcs.Task.Status switch
+                {
+                    TaskStatus.Faulted => ValueLoggerStatus.Faulted,
+                    TaskStatus.Canceled => ValueLoggerStatus.Cancelled,
+                    TaskStatus.RanToCompletion => ValueLoggerStatus.Complete,
+                    _ => ValueLoggerStatus.Pending
+                };
+        
+        // ReSharper disable once UnusedAutoPropertyAccessor.Global
+        public bool IsVisible { get; set; }
+        
+        #endregion
+
+
+        #region Events
+
+        private readonly AsyncAwaitBestPractices.WeakEventManager<T?> _weakEventManager = new();
+
+        public event EventHandler<T?> ValueChanged
+        {
+            add => _weakEventManager.AddEventHandler(value);
+            remove => _weakEventManager.RemoveEventHandler(value);
+        }
+        #endregion
+        
+
+        #region Fields
+        private CancellationToken CancellationToken { get; }
+        private readonly TaskCompletionSource<T?> _tcs;
+        private readonly int _valueIndex;
+        private readonly Lock _lock = new Lock();
+        #endregion
+
+        
+        #region Constructor
+        // ReSharper disable once MemberCanBeProtected.Global
+#pragma warning disable CA1068
+        protected BaseValueLogger(
+#pragma warning restore CA1068
+            LogLevel level,
+            string title,
+            string messageTemplate,
+            object?[]?  messageParameters = null,
+            T? startingValue = default,
+            CancellationToken cancellationToken = default,
+            string callerClass = "",
+            [CallerMemberName] string callerMethod = "",
+            [CallerLineNumber] int lineNumber = 0)
+            : base(level, null, title, messageTemplate, messageParameters, callerClass, callerMethod, lineNumber)
+        {
+            if (startingValue is null) 
+                throw new ArgumentNullException(nameof(startingValue));
+            
+            var titleIndex = MessageTemplate.StartsWith(TitleMarker, StringComparison.Ordinal)
+                ? TitleMarker.Length
+                : 0;
+            if (titleIndex > 0)
+                _valueIndex = 1;
+
+            MessageTemplate = MessageTemplate.Insert(titleIndex, "[{value}]");
+            var list = new List<object?>(Parameters ?? []);
+            // ReSharper disable once VirtualMemberCallInConstructor
+            list.Insert(_valueIndex, Value);
+            Parameters = list.ToArray();
+         
+            CancellationToken = cancellationToken;
+            _tcs = new TaskCompletionSource<T?>(CancellationToken);
+
+            // ReSharper disable once VirtualMemberCallInConstructor
+            Value = startingValue;
+            
+        }
+        #endregion
+
+        
+        #region Methods
+        // ReSharper disable once MemberCanBeProtected.Global
+        public virtual bool TrySetComplete(T value)
+        {
+            if (Status != ValueLoggerStatus.Pending)
+                return false;
+            Value = value;
+            return _tcs.TrySetResult(value);
+        }
+        
+        // ReSharper disable once MemberCanBeProtected.Global
+        public virtual bool TrySetCancelled()
+            => _tcs.TrySetCanceled(CancellationToken);
+        
+        // ReSharper disable once MemberCanBeProtected.Global
+        public virtual bool TrySetFaulted(Exception exception)
+            => _tcs.TrySetException(exception);
+
+        protected virtual bool IsValueCompletedTest(T? value)
+            => false;
+
+        /// <summary>
+        /// Show a dialog (if attached to UI framework)
+        /// </summary>
+        /// <returns>Completed Value</returns>
+        public async Task<T?> ShowAsync()
+        {
+            QLog.Log(this);
+            IsVisible = true;
+            try
+            {
+                await WaitCompletedAsync();
+            }
+            catch (OperationCanceledException)
+            {
+
+            }
+            catch (Exception ex)
+            {
+                QLog.Error(ex);
+            }
+            finally
+            {
+                IsVisible = false;
+            }
+            return Value;
+        }
+        #endregion
+        
+    }
+    
+    public enum ValueLoggerStatus
+    {
+        Faulted,
+        Pending,
+        Cancelled,
+        Complete
+    }
+
+}

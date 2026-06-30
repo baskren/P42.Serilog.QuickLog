@@ -1,12 +1,14 @@
-using Newtonsoft.Json;
 using System;
-using System.Reflection.Emit;
-using System.Runtime.CompilerServices;
+using System.IO;
+using System.Text;
+using Serilog.Events;
+using Serilog.Formatting.Display;
 
 namespace P42.Serilog.QuickLog
 {
     public class QLogEventArgs : EventArgs
     {
+        internal const string TitleMarker = "{Title}⁞";
         /// <summary>
         /// Level of Message
         /// </summary>
@@ -15,114 +17,128 @@ namespace P42.Serilog.QuickLog
         /// <summary>
         /// Method that created message
         /// </summary>
-        public object CallerClass { get; private set; }
+        // ReSharper disable once UnusedAutoPropertyAccessor.Global
+        public object? CallerClass { get; private set; }
 
         /// <summary>
         /// Exception passed to message
         /// </summary>
-        public Exception Exception { get; private set; }
+        // ReSharper disable once MemberCanBePrivate.Global
+        public Exception? Exception { get;  }
 
         public string ExceptionDump => Exception.ExceptionMessageGenerator();
 
         /// <summary>
         /// Title text
         /// </summary>
-        public string Title { get; private set; }
+        // ReSharper disable once MemberCanBePrivate.Global
+        public string Title { get; }
 
         /// <summary>
         /// Message text
         /// </summary>
-        public string Message { get; private set; }
+        // ReSharper disable once MemberCanBePrivate.Global
+        // ReSharper disable once PropertyCanBeMadeInitOnly.Global
+        // ReSharper disable once MemberCanBeProtected.Global
+        public string MessageTemplate { get; protected set; }
 
+        /// <summary>
+        /// Message Parameters (can be used as inputs to MessageTemplate if Serilog formatted)
+        /// </summary>
+        // ReSharper disable once MemberCanBePrivate.Global
+        // ReSharper disable once UnusedAutoPropertyAccessor.Global
+        // ReSharper disable once PropertyCanBeMadeInitOnly.Global
+        // ReSharper disable once MemberCanBeProtected.Global
+        public object?[]? Parameters { get; protected set; }
+        
         /// <summary>
         /// Method that created message
         /// </summary>
+        // ReSharper disable once MemberCanBePrivate.Global
+        // ReSharper disable once UnusedAutoPropertyAccessor.Global
         public string CallerMethod { get; private set; }
 
         /// <summary>
         /// Line number in file that created message
         /// </summary>
+        // ReSharper disable once MemberCanBePrivate.Global
+        // ReSharper disable once UnusedAutoPropertyAccessor.Global
         public int CallerLineNumber { get; private set; }
 
 
-        protected virtual string ToStringSupplement { get; }
+        protected virtual string ToStringSupplement { get; } = "";
+        
+        private MessageTemplateTextFormatter? Formatter => field ??= new MessageTemplateTextFormatter(MessageTemplate);
 
         /// <summary>
         /// Constructor
         /// </summary>
         /// <param name="logLevel"></param>
-        /// <param name="callerClass"></param>
         /// <param name="exception"></param>
-        /// <param name="message"></param>
+        /// <param name="title"></param>
+        /// <param name="messageTemplate"></param>
+        /// <param name="parameters"></param>
+        /// <param name="callerClass"></param>
         /// <param name="callerMethod"></param>
         /// <param name="lineNumber"></param>
-        public QLogEventArgs(LogLevel logLevel, Exception exception, string title, string message, string callerClass, string callerMethod, int lineNumber)
+        public QLogEventArgs(LogLevel logLevel, Exception? exception, string title, string messageTemplate, object?[]? parameters, string callerClass, string callerMethod, int lineNumber)
         {
             Level = logLevel;
             Exception = exception;
             Title = title;
-            Message = message;
+            var builder = new StringBuilder();
+            if (!string.IsNullOrEmpty(Title))
+                builder.Append(TitleMarker);
+            MessageTemplate = builder.Append(messageTemplate)
+                .Append("{NewLine}{CallerClass}.{CallerMethod}:{CallerLineNumber}{NewLine}{Exception}")
+                .ToString();
+            var list = new System.Collections.Generic.List<object?>(parameters ?? []);
+            list.Insert(0, Title);
+            list.Add(callerClass);
+            list.Add(callerMethod);
+            list.Add(lineNumber);
+            Parameters = list.ToArray();
             CallerClass = callerClass;
             CallerMethod = callerMethod;
             CallerLineNumber= lineNumber;
-            Title = title;
         }
 
-
+        public LogEvent AsSerilogEvent()
+        {
+            if (!global::Serilog.Log.Logger.BindMessageTemplate(MessageTemplate, Parameters, out var parsedTemplate, out var boundProperties))
+            {
+                var exception = new Exception("Cannot acquire Serilog Event");
+                throw exception;
+            }
+            var currentActivity = System.Diagnostics.Activity.Current;
+            return new LogEvent(
+                DateTimeOffset.Now, 
+                Level.ToSerilogLevel(), 
+                Exception, 
+                parsedTemplate,
+                boundProperties, 
+                currentActivity?.TraceId ?? default, 
+                currentActivity?.SpanId ?? default);
+        }
+        
         /// <summary>
         /// ToString override
         /// </summary>
         /// <returns></returns>
         public override string ToString()
         {
-            var text = Level.ToString().ToUpper() + ": ";
-
-            if (CallerClass is Type t)
-                text += t.ToString();
-            else if (CallerClass is string className)
-                text += className;
-            else if (CallerClass != null)
-                text += CallerClass.GetType();
-
-            if (!string.IsNullOrEmpty(CallerMethod))
-                text += "." + CallerMethod;
-
-            if (CallerLineNumber != default && (Level & QLog.AddLineNumber) > 0)
-                text += $"[{CallerLineNumber}]";
-
-            text += " : ";
-
-            if (!string.IsNullOrEmpty(Title))
-                text += "**" + Title + "**";
-
-            text += "\n\n";
-
-            if (!string.IsNullOrEmpty(Message))
-                text += Message + "\n\n";
-
-            if (!string.IsNullOrEmpty(ToStringSupplement))
-                text += ToStringSupplement + "\n\n";
-
-            if (Exception != null)
-            {
-                if ((Level & QLog.SerializeExceptionsToJson) > 0)
-                {
-                    var json = JsonConvert.SerializeObject(Exception, Formatting.Indented,
-                    new JsonSerializerSettings()
-                    {
-                        ReferenceLoopHandling = ReferenceLoopHandling.Ignore,
-                    });
-                    text += json;
-                }
-                else
-                    text += Exception.ExceptionMessageGenerator();
-
-            }
-
-            return text;
+            if (Formatter == null)
+                return "Cannot acquire Serilog Formatter";
+            
+            var textWriter = new StringWriter();
+            Formatter.Format(AsSerilogEvent(), textWriter);
+            return textWriter.ToString();
         }
-
-
-
+        
+        protected void Write()
+        {
+            QLog.Log(this);
+        }
+        
     }
 }

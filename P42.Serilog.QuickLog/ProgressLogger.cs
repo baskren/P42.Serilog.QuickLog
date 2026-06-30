@@ -1,74 +1,81 @@
-using Newtonsoft.Json.Linq;
-using System;
-using System.Collections.ObjectModel;
 using System.Runtime.CompilerServices;
+using System.Threading;
 
-namespace P42.Serilog.QuickLog
+namespace P42.Serilog.QuickLog;
+
+public class ProgressLogger : BaseValueLogger<double>
 {
-    public class ProgressLogger : CompletionLogger<bool>
+
+    #region Properties
+        
+    protected override string ToStringSupplement
     {
-
-        public static ObservableCollection<ProgressLogger> ActiveLoggers = new ObservableCollection<ProgressLogger>();
-
-        #region Properties
-        double _progress = -1;
-        public double Progress
+        get
         {
-            get => _progress;
-            set
-            {
-                if (_progress != value) 
-                { 
-                    if (value > 1)
-                        value = 1;
-                    _progress = value;
-                    ProgressChanged?.Invoke(this, value);
-                    QLog.Log(this);
-                    if (value >= 1)
-                        InnerComplete();
-                }
-            }
+            var result = $"Progress: [{(Value >= 0 ? Value.ToString("P0") : "INDETERMINATE")}]";
+            return result ;
         }
-
-        protected override string ToStringSupplement
-        {
-            get
-            {
-                var result = $"Progress: [{(Progress >= 0 ? Progress.ToString("P0") : "INDETERMINATE")}]";
-                return result ;
-            }
-        }
-
-        #endregion
-
-        #region Events
-        public event EventHandler<double> ProgressChanged;
-        #endregion
-
-
-        #region Construction
-        public ProgressLogger(string title, string message, string callerClass, string callerMethod, int lineNumber) :
-            base(LogLevel.Progress, title, message, callerClass, callerMethod, lineNumber)
-        {
-            ActiveLoggers.Add(this);
-        }
-        #endregion
-
-        public void Complete()
-            => InnerComplete();
-
-        protected override bool InnerComplete()
-        {
-            if (!base.InnerComplete())
-            {
-                Progress = 1;
-                ActiveLoggers.Remove(this);
-                tcs.SetResult(true);
-                return false;
-            }
-            return true;
-        }
-
     }
 
+    // ReSharper disable once MemberCanBePrivate.Global
+    public double CompleteValue
+    {
+        get
+        {
+            lock(_completeValueLock)
+                return field;
+        }
+        // ReSharper disable once PropertyCanBeMadeInitOnly.Global
+        set
+        {
+            lock(_completeValueLock)
+                field = value;
+        }
+    } = 1.0;
+        
+    #endregion
+        
+    
+    #region Fields
+    private readonly Lock _completeValueLock = new Lock();
+    #endregion
+
+    #region Construction
+#pragma warning disable CA1068
+    public ProgressLogger(
+#pragma warning restore CA1068
+        string title, 
+        string messageTemplate, 
+        object?[]? parameters = null,
+        CancellationToken token = default, 
+        string callerClass = "", 
+        [CallerMemberName] string callerMethod = "", 
+        [CallerLineNumber] int lineNumber = 0) :
+        base(LogLevel.Progress, title, messageTemplate, parameters, 0, token, callerClass, callerMethod, lineNumber)
+    {
+    }
+        
+#pragma warning disable CA1068
+    public ProgressLogger(
+#pragma warning restore CA1068
+        string messageTemplate, 
+        object?[]? parameters = null,
+        CancellationToken token = default, 
+        string callerClass = "", 
+        [CallerMemberName] string callerMethod = "", 
+        [CallerLineNumber] int lineNumber = 0) :
+        base(LogLevel.Progress, string.Empty, messageTemplate, parameters, 0, token, callerClass, callerMethod, lineNumber)
+    {
+    }
+
+    #endregion
+
+
+    #region Methods
+
+    protected override bool IsValueCompletedTest(double value)
+        => value >= CompleteValue;
+        
+    #endregion
+        
 }

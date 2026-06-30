@@ -1,54 +1,74 @@
-using Newtonsoft.Json.Linq;
-using System;
-using System.Diagnostics;
 using System.Runtime.CompilerServices;
+using System.Threading;
 
-namespace P42.Serilog.QuickLog
+namespace P42.Serilog.QuickLog;
+
+
+#pragma warning disable CA1068
+public class PermissionLogger(
+    string title,
+    string messageTemplate,
+    object?[]? parameters = null,
+    CancellationToken cancellationToken = default,
+    string callerClass = "",
+    [CallerMemberName] string callerMethod = "",
+    [CallerLineNumber] int lineNumber = 0)
+    : BaseValueLogger<PermissionState>(LogLevel.Permission,
+        title,
+        messageTemplate,
+        parameters,
+        PermissionState.Pending,
+        cancellationToken,
+        callerClass, callerMethod, lineNumber)
 {
-    public class PermissionLogger : CompletionLogger<PermissionState>
+
+    #region Properties
+        
+    public override PermissionState Value
     {
-        PermissionState _state = PermissionState.Pending;
-        public PermissionState State 
-        { 
-            get => _state; 
-            set
-            {
-                if (_state != value)
-                {
-                    _state = value;
-                    StateChanged?.Invoke(this, value);
-                    InnerComplete();
-                }
-            }
-        }
-
-        protected override string ToStringSupplement => $"Permission: [{_state}]";
-
-        public event EventHandler<PermissionState> StateChanged;
-
-        public PermissionLogger(string title, string message, string callerClass, string callerMethod, int lineNumber) :
-            base(LogLevel.Permission, title, message, callerClass, callerMethod, lineNumber)
+        get => Status switch
         {
-        }
-
-        protected override bool InnerComplete()
-        {
-            if (!base.InnerComplete())
-            {
-                tcs.SetResult(_state);
-                return false;
-            }
-            return true;
-
-        }
+            ValueLoggerStatus.Faulted => PermissionState.Unknown,
+            ValueLoggerStatus.Cancelled => PermissionState.Cancelled,
+            ValueLoggerStatus.Pending => PermissionState.Pending,
+            _ => base.Value
+        };
+#pragma warning disable CS9266 // The '{0}' accessor of property '{1}' should use 'field' because the other accessor is using it.
+        set => base.Value = value;
+#pragma warning restore CS9266 // The '{0}' accessor of property '{1}' should use 'field' because the other accessor is using it.
     }
+        
+        
 
-    public enum PermissionState
-    {
-        Pending,
-        Cancelled,
-        Unknown,
-        Denied,
-        Granted,
-    }
+    protected override string ToStringSupplement => $"Permission: [{Value}]";
+        
+    #endregion
+        
+        
+    public PermissionLogger(
+        string messageTemplate,
+        object?[]? parameters = null,
+        CancellationToken cancellationToken = default,
+        string callerClass = "",
+        [CallerMemberName] string callerMethod = "",
+        [CallerLineNumber] int lineNumber = 0) 
+        : this(string.Empty, messageTemplate, parameters, cancellationToken, callerClass, callerMethod, lineNumber)
+    { }
+
+
+    #region Methods
+    protected override bool IsValueCompletedTest(PermissionState value)
+        => value != PermissionState.Pending;
+    #endregion
+    
+}
+    
+
+public enum PermissionState
+{
+    Unknown,
+    Pending,
+    Cancelled,
+    Denied,
+    Granted,
 }

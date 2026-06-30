@@ -5,6 +5,7 @@ namespace MyApp // Note: actual namespace depends on the project name.
 {
     internal class Program
     {
+        // ReSharper disable once UnusedParameter.Local
         static void Main(string[] args)
         {
             QLog.Logged += OnLogged;
