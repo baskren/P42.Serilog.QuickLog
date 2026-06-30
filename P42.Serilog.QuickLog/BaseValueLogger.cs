@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
@@ -87,7 +86,26 @@ namespace P42.Serilog.QuickLog
         private readonly TaskCompletionSource<T?> _tcs;
         private readonly int _valueIndex;
         //private readonly Lock _lock = new Lock();
-        private SemaphoreSlim _semaphore = new(1, 1);
+        private readonly SemaphoreSlim _semaphore = new(1, 1);
+        #endregion
+
+        #region IDisposable
+
+        /// <summary>
+        /// Releases the semaphore used for mutual exclusion on the Value property.
+        /// </summary>
+        public void Dispose()
+        {
+            try { _semaphore.Dispose(); } catch { /* already disposed or error — ignore */ }
+            GC.SuppressFinalize(this);
+        }
+
+        ~BaseValueLogger()
+        {
+            // Defensive: ensure semaphore handle is released even if caller forgets.
+            try { _semaphore.Dispose(); } catch { }
+        }
+
         #endregion
 
         
@@ -157,7 +175,7 @@ namespace P42.Serilog.QuickLog
         /// <returns>Completed Value</returns>
         public async Task<T?> ShowAsync()
         {
-            QLog.Log(this);
+            try { QLog.Log(this); } catch { /* logging should never block the caller */ }
             IsVisible = true;
             try
             {
@@ -169,7 +187,7 @@ namespace P42.Serilog.QuickLog
             }
             catch (Exception ex)
             {
-                QLog.Error(ex);
+                try { QLog.Error(ex); } catch { /* logging should never block the caller */ }
             }
             finally
             {

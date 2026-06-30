@@ -105,19 +105,22 @@ namespace P42.Serilog.QuickLog
 
         public LogEvent AsSerilogEvent()
         {
-            if (!global::Serilog.Log.Logger.BindMessageTemplate(MessageTemplate, Parameters.ToArray(), out var parsedTemplate, out var boundProperties))
+            // Snapshot the parameters array to avoid races with concurrent mutation.
+            var snapshot = Parameters.ToArray();
+
+            if (!global::Serilog.Log.Logger.BindMessageTemplate(MessageTemplate, snapshot, out var parsedTemplate, out var boundProperties))
             {
                 var exception = new Exception("Cannot acquire Serilog Event");
                 throw exception;
             }
             var currentActivity = System.Diagnostics.Activity.Current;
             return new LogEvent(
-                DateTimeOffset.Now, 
-                Level.ToSerilogLevel(), 
-                Exception, 
+                DateTimeOffset.Now,
+                Level.ToSerilogLevel(),
+                Exception,
                 parsedTemplate,
-                boundProperties, 
-                currentActivity?.TraceId ?? default, 
+                boundProperties,
+                currentActivity?.TraceId ?? default,
                 currentActivity?.SpanId ?? default);
         }
         
