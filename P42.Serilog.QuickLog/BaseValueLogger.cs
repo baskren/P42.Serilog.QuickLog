@@ -19,6 +19,13 @@ namespace P42.Serilog.QuickLog
             return (T?)AttachedProperties.GetValueOrDefault("QLogBaseValue");
         }
         
+        private ValueLoggerStatus GetStoredStatus()
+        {
+            if (AttachedProperties["QLogBaseValueStatus"] is not ValueLoggerStatus storedStatus)
+                storedStatus = ValueLoggerStatus.Pending;
+            return storedStatus;
+        }
+
         // ReSharper disable once MemberCanBePrivate.Global
         public virtual T? Value
         {
@@ -37,25 +44,25 @@ namespace P42.Serilog.QuickLog
             // ReSharper disable once PropertyCanBeMadeInitOnly.Global
             set
             {
+                ValueLoggerStatus storedStatus = ValueLoggerStatus.Pending;
                 try
                 {
                     _semaphore.Wait();
                     var storedValue = GetStoredValue();
-                    if (AttachedProperties["QLogBaseValueStatus"] is not ValueLoggerStatus storedStatus)
-                        storedStatus = ValueLoggerStatus.Pending;
+                    AttachedProperties["QLogBaseValue"] = value;
+                    storedStatus = GetStoredStatus();
+                    if (IsValueCompletedTest(value))
+                        storedStatus = ValueLoggerStatus.Complete;
                     AttachedProperties["QLogBaseValueStatus"] = Status;
                     if (!Equals(value,storedValue) || storedStatus != Status)
-                    {
-                        AttachedProperties["QLogBaseValue"] = value;
                         QLog.Log(this);
-                    }
                 }
                 finally
                 {
                     _semaphore.Release();
                 }
                 _weakEventManager.RaiseEvent(this, value, nameof(Value));
-                if (_tcs.Task.Status == TaskStatus.Running && IsValueCompletedTest(value))
+                if (_tcs.Task.Status == TaskStatus.Running && storedStatus == ValueLoggerStatus.Complete)
                     _tcs.TrySetResult(value);
             }
         }
@@ -96,28 +103,8 @@ namespace P42.Serilog.QuickLog
         private CancellationToken CancellationToken { get; }
         private readonly TaskCompletionSource<T?> _tcs;
         //private readonly Lock _lock = new Lock();
+        // Not disposed: SemaphoreSlim only allocates an OS handle when AvailableWaitHandle is accessed, which never happens here.
         private readonly SemaphoreSlim _semaphore = new(1, 1);
-        #endregion
-
-        
-        #region IDisposable
-
-        /// <summary>
-        /// Releases the semaphore used for mutual exclusion on the Value property.
-        /// </summary>
-        public void Dispose()
-        {
-            try { _semaphore.Dispose(); } catch { /* already disposed or error — ignore */ }
-            GC.SuppressFinalize(this);
-        }
-
-        ~BaseValueLogger()
-        {
-            // Defensive: ensure semaphore handle is released even if caller forgets.
-            // ReSharper disable once RedundantEmptyFinallyBlock
-            try { _semaphore.Dispose(); } finally { }
-        }
-
         #endregion
 
         
