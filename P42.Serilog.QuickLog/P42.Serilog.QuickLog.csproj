@@ -2,15 +2,15 @@
 
   <PropertyGroup>
     <Version>10.0.0</Version>
-    <TargetFramework>net10.0</TargetFramework>
+    <TargetFramework>net11.0</TargetFramework>
     <ImplicitUsings>disable</ImplicitUsings>
     <Nullable>enable</Nullable>
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="P42.NotifiableObject" Version="10.0.0" />
-    <PackageReference Include="Serilog" Version="4.3.1" />
-    <PackageReference Include="AsyncAwaitBestPractices" Version="10.0.0" />
+    <PackageReference Include="P42.NotifiableObject" Version="11.0.0" />
+    <PackageReference Include="Serilog" Version="4.4.2" />
+    <PackageReference Include="AsyncAwaitBestPractices" Version="11.0.0" />
   </ItemGroup>
 
 </Project>

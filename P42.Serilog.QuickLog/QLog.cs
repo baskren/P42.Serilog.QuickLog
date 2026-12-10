@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
 
@@ -44,7 +45,7 @@ namespace P42.Serilog.QuickLog
         public static void Log(QLogEventArgs args)
         {
             if (args.Level == LogLevel.None) return;
-            global::Serilog.Log.Write(args.AsSerilogEvent());
+                args.ToSerilog();
             
             if ((args.Level & SilentLevels) == 0)
                 LoggedEventManager.RaiseEvent(args, nameof(Logged));
@@ -53,55 +54,60 @@ namespace P42.Serilog.QuickLog
         #region Convenience Methods
         
         #region Verbose
+
         /// <summary>
         /// Verbose - with Exception
         /// </summary>
         /// <param name="ex"></param>
         /// <param name="title"></param>
         /// <param name="message"></param>
-        /// <param name="parameters"></param>
+        /// <param name="messageParameters"></param>
+        /// <param name="attachedProperties"></param>
         /// <param name="callerClass"></param>
         /// <param name="method"></param>
         /// <param name="lineNumber"></param>
         // ReSharper disable once MemberCanBePrivate.Global
-        public static void Verbose(Exception? ex, string title, string message, object?[]? parameters = null, string callerClass = "", [CallerMemberName] string method = "", [CallerLineNumber] int lineNumber = 0)
-            => Log(new QLogEventArgs(LogLevel.Verbose, ex, title, message, parameters, callerClass, method, lineNumber));
+        public static void Verbose(Exception? ex, string title, string message, object?[]? messageParameters = null, Dictionary<string, object?>? attachedProperties = null, string callerClass = "", [CallerMemberName] string method = "", [CallerLineNumber] int lineNumber = 0)
+            => Log(new QLogEventArgs(LogLevel.Verbose, ex, title, message, messageParameters, attachedProperties, callerClass, method, lineNumber));
 
         /// <summary>
         /// Verbose - with Exception
         /// </summary>
         /// <param name="ex"></param>
         /// <param name="message"></param>
-        /// <param name="parameters"></param>
+        /// <param name="messageParameters"></param>
+        /// <param name="attachedProperties"></param>
         /// <param name="callerClass"></param>
         /// <param name="method"></param>
         /// <param name="lineNumber"></param>
         // ReSharper disable once MemberCanBePrivate.Global
-        public static void Verbose(Exception? ex, string message = "", object?[]? parameters = null, string callerClass = "", [CallerMemberName] string method = "", [CallerLineNumber] int lineNumber = 0)
-            => Log(new QLogEventArgs(LogLevel.Verbose, ex, string.Empty, message, parameters, callerClass, method, lineNumber));
+        public static void Verbose(Exception? ex, string message = "", object?[]? messageParameters = null, Dictionary<string, object?>? attachedProperties = null, string callerClass = "", [CallerMemberName] string method = "", [CallerLineNumber] int lineNumber = 0)
+            => Log(new QLogEventArgs(LogLevel.Verbose, ex, string.Empty, message, messageParameters, attachedProperties, callerClass, method, lineNumber));
 
         /// <summary>
         /// Verbose - without Exception
         /// </summary>
         /// <param name="title"></param>
         /// <param name="message"></param>
-        /// <param name="parameters"></param>
+        /// <param name="messageParameters"></param>
+        /// <param name="attachedProperties"></param>
         /// <param name="callerClass"></param>
         /// <param name="method"></param>
         /// <param name="lineNumber"></param>
-        public static void Verbose(string title, string message, object?[]? parameters = null, string callerClass = "", [CallerMemberName] string method = "", [CallerLineNumber] int lineNumber = 0)
-            => Verbose(null, title, message, parameters, callerClass, method, lineNumber);
+        public static void Verbose(string title, string message, object?[]? messageParameters = null, Dictionary<string, object?>? attachedProperties = null, string callerClass = "", [CallerMemberName] string method = "", [CallerLineNumber] int lineNumber = 0)
+            => Verbose(null, title, message, messageParameters, attachedProperties, callerClass, method, lineNumber);
 
         /// <summary>
         /// Verbose - without Exception
         /// </summary>
         /// <param name="message"></param>
-        /// <param name="parameters"></param>
+        /// <param name="messageParameters"></param>
+        /// <param name="attachedProperties"></param>
         /// <param name="callerClass"></param>
         /// <param name="method"></param>
         /// <param name="lineNumber"></param>
-        public static void Verbose(string message, object?[]? parameters = null, string callerClass = "", [CallerMemberName] string method = "", [CallerLineNumber] int lineNumber = 0)
-            => Verbose(null, string.Empty, message, parameters, callerClass, method, lineNumber);
+        public static void Verbose(string message, object?[]? messageParameters = null, Dictionary<string, object?>? attachedProperties = null, string callerClass = "", [CallerMemberName] string method = "", [CallerLineNumber] int lineNumber = 0)
+            => Verbose(null, string.Empty, message, messageParameters, attachedProperties, callerClass, method, lineNumber);
         #endregion
         
         
@@ -112,49 +118,53 @@ namespace P42.Serilog.QuickLog
         /// <param name="ex"></param>
         /// <param name="title"></param>
         /// <param name="message"></param>
-        /// <param name="parameters"></param>
+        /// <param name="messageParameters"></param>
+        /// <param name="attachedProperties"></param>
         /// <param name="callerClass"></param>
         /// <param name="method"></param>
         /// <param name="lineNumber"></param>
         // ReSharper disable once MemberCanBePrivate.Global
-        public static void Debug(Exception? ex, string title, string message, object?[]? parameters = null, string callerClass = "", [CallerMemberName] string method = "", [CallerLineNumber] int lineNumber = 0)
-            => Log(new QLogEventArgs(LogLevel.Debug, ex, title, message, parameters, callerClass, method, lineNumber));
+        public static void Debug(Exception? ex, string title, string message, object?[]? messageParameters = null, Dictionary<string, object?>? attachedProperties = null, string callerClass = "", [CallerMemberName] string method = "", [CallerLineNumber] int lineNumber = 0)
+            => Log(new QLogEventArgs(LogLevel.Debug, ex, title, message, messageParameters, attachedProperties, callerClass, method, lineNumber));
 
         /// <summary>
         /// Debug - with Exception
         /// </summary>
         /// <param name="ex"></param>
         /// <param name="message"></param>
-        /// <param name="parameters"></param>
+        /// <param name="messageParameters"></param>
+        /// <param name="attachedProperties"></param>
         /// <param name="callerClass"></param>
         /// <param name="method"></param>
         /// <param name="lineNumber"></param>
         // ReSharper disable once MemberCanBePrivate.Global
-        public static void Debug(Exception? ex, string message = "", object?[]? parameters = null, string callerClass = "", [CallerMemberName] string method = "", [CallerLineNumber] int lineNumber = 0)
-            => Log(new QLogEventArgs(LogLevel.Debug, ex, string.Empty, message, parameters, callerClass, method, lineNumber));
+        public static void Debug(Exception? ex, string message = "", object?[]? messageParameters = null, Dictionary<string, object?>? attachedProperties = null, string callerClass = "", [CallerMemberName] string method = "", [CallerLineNumber] int lineNumber = 0)
+            => Log(new QLogEventArgs(LogLevel.Debug, ex, string.Empty, message, messageParameters, attachedProperties, callerClass, method, lineNumber));
 
         /// <summary>
         /// Debug - without Exception
         /// </summary>
         /// <param name="title"></param>
         /// <param name="message"></param>
-        /// <param name="parameters"></param>
+        /// <param name="messageParameters"></param>
+        /// <param name="attachedProperties"></param>
         /// <param name="callerClass"></param>
         /// <param name="method"></param>
         /// <param name="lineNumber"></param>
-        public static void Debug(string title, string message, object?[]? parameters = null, string callerClass = "", [CallerMemberName] string method = "", [CallerLineNumber] int lineNumber = 0)
-            => Debug(null, title, message, parameters, callerClass, method, lineNumber);
+        public static void Debug(string title, string message, object?[]? messageParameters = null, Dictionary<string, object?>? attachedProperties = null, string callerClass = "", [CallerMemberName] string method = "", [CallerLineNumber] int lineNumber = 0)
+            => Debug(null, title, message, messageParameters, attachedProperties, callerClass, method, lineNumber);
 
         /// <summary>
         /// Debug - without Exception
         /// </summary>
         /// <param name="message"></param>
-        /// <param name="parameters"></param>
+        /// <param name="messageParameters"></param>
+        /// <param name="attachedProperties"></param>
         /// <param name="callerClass"></param>
         /// <param name="method"></param>
         /// <param name="lineNumber"></param>
-        public static void Debug(string message, object?[]? parameters = null, string callerClass = "", [CallerMemberName] string method = "", [CallerLineNumber] int lineNumber = 0)
-            => Debug(null, string.Empty, message, parameters, callerClass, method, lineNumber);
+        public static void Debug(string message, object?[]? messageParameters = null, Dictionary<string, object?>? attachedProperties = null, string callerClass = "", [CallerMemberName] string method = "", [CallerLineNumber] int lineNumber = 0)
+            => Debug(null, string.Empty, message, messageParameters, attachedProperties, callerClass, method, lineNumber);
         #endregion
 
         
@@ -165,49 +175,53 @@ namespace P42.Serilog.QuickLog
         /// <param name="ex"></param>
         /// <param name="title"></param>
         /// <param name="message"></param>
-        /// <param name="parameters"></param>
+        /// <param name="messageParameters"></param>
+        /// <param name="attachedProperties"></param>
         /// <param name="callerClass"></param>
         /// <param name="method"></param>
         /// <param name="lineNumber"></param>
         // ReSharper disable once MemberCanBePrivate.Global
-        public static void Information(Exception? ex, string title, string message, object?[]? parameters = null, string callerClass = "", [CallerMemberName] string method = "", [CallerLineNumber] int lineNumber = 0)
-            => Log(new QLogEventArgs(LogLevel.Information, ex, title, message, parameters, callerClass, method, lineNumber));
+        public static void Information(Exception? ex, string title, string message, object?[]? messageParameters = null, Dictionary<string, object?>? attachedProperties = null, string callerClass = "", [CallerMemberName] string method = "", [CallerLineNumber] int lineNumber = 0)
+            => Log(new QLogEventArgs(LogLevel.Information, ex, title, message, messageParameters, attachedProperties, callerClass, method, lineNumber));
 
         /// <summary>
         /// Information - with Exception
         /// </summary>
         /// <param name="ex"></param>
         /// <param name="message"></param>
-        /// <param name="parameters"></param>
+        /// <param name="messageParameters"></param>
+        /// <param name="attachedProperties"></param>
         /// <param name="callerClass"></param>
         /// <param name="method"></param>
         /// <param name="lineNumber"></param>
         // ReSharper disable once MemberCanBePrivate.Global
-        public static void Information(Exception? ex, string message = "", object?[]? parameters = null, string callerClass = "", [CallerMemberName] string method = "", [CallerLineNumber] int lineNumber = 0)
-            => Log(new QLogEventArgs(LogLevel.Information, ex, string.Empty, message, parameters, callerClass, method, lineNumber));
+        public static void Information(Exception? ex, string message = "", object?[]? messageParameters = null, Dictionary<string, object?>? attachedProperties = null, string callerClass = "", [CallerMemberName] string method = "", [CallerLineNumber] int lineNumber = 0)
+            => Log(new QLogEventArgs(LogLevel.Information, ex, string.Empty, message, messageParameters, attachedProperties, callerClass, method, lineNumber));
 
         /// <summary>
         /// Information - without Exception
         /// </summary>
         /// <param name="title"></param>
         /// <param name="message"></param>
-        /// <param name="parameters"></param>
+        /// <param name="messageParameters"></param>
+        /// <param name="attachedProperties"></param>
         /// <param name="callerClass"></param>
         /// <param name="method"></param>
         /// <param name="lineNumber"></param>
-        public static void Information(string title, string message, object?[]? parameters = null, string callerClass = "", [CallerMemberName] string method = "", [CallerLineNumber] int lineNumber = 0)
-            => Information(null, title, message, parameters, callerClass, method, lineNumber);
+        public static void Information(string title, string message, object?[]? messageParameters = null, Dictionary<string, object?>? attachedProperties = null, string callerClass = "", [CallerMemberName] string method = "", [CallerLineNumber] int lineNumber = 0)
+            => Information(null, title, message, messageParameters, attachedProperties, callerClass, method, lineNumber);
 
         /// <summary>
         /// Information - without Exception
         /// </summary>
         /// <param name="message"></param>
-        /// <param name="parameters"></param>
+        /// <param name="messageParameters"></param>
+        /// <param name="attachedProperties"></param>
         /// <param name="callerClass"></param>
         /// <param name="method"></param>
         /// <param name="lineNumber"></param>
-        public static void Information(string message, object?[]? parameters = null, string callerClass = "", [CallerMemberName] string method = "", [CallerLineNumber] int lineNumber = 0)
-            => Information(null, string.Empty, message, parameters, callerClass, method, lineNumber);
+        public static void Information(string message, object?[]? messageParameters = null, Dictionary<string, object?>? attachedProperties = null, string callerClass = "", [CallerMemberName] string method = "", [CallerLineNumber] int lineNumber = 0)
+            => Information(null, string.Empty, message, messageParameters, attachedProperties, callerClass, method, lineNumber);
         #endregion
         
         
@@ -218,49 +232,53 @@ namespace P42.Serilog.QuickLog
         /// <param name="ex"></param>
         /// <param name="title"></param>
         /// <param name="message"></param>
-        /// <param name="parameters"></param>
+        /// <param name="messageParameters"></param>
+        /// <param name="attachedProperties"></param>
         /// <param name="callerClass"></param>
         /// <param name="method"></param>
         /// <param name="lineNumber"></param>
         // ReSharper disable once MemberCanBePrivate.Global
-        public static void Warning(Exception? ex, string title, string message, object?[]? parameters = null, string callerClass = "", [CallerMemberName] string method = "", [CallerLineNumber] int lineNumber = 0)
-            => Log(new QLogEventArgs(LogLevel.Warning, ex, title, message, parameters, callerClass, method, lineNumber));
+        public static void Warning(Exception? ex, string title, string message, object?[]? messageParameters = null, Dictionary<string, object?>? attachedProperties = null, string callerClass = "", [CallerMemberName] string method = "", [CallerLineNumber] int lineNumber = 0)
+            => Log(new QLogEventArgs(LogLevel.Warning, ex, title, message, messageParameters, attachedProperties, callerClass, method, lineNumber));
 
         /// <summary>
         /// Warning - with Exception
         /// </summary>
         /// <param name="ex"></param>
         /// <param name="message"></param>
-        /// <param name="parameters"></param>
+        /// <param name="messageParameters"></param>
+        /// <param name="attachedProperties"></param>
         /// <param name="callerClass"></param>
         /// <param name="method"></param>
         /// <param name="lineNumber"></param>
         // ReSharper disable once MemberCanBePrivate.Global
-        public static void Warning(Exception? ex, string message = "", object?[]? parameters = null, string callerClass = "", [CallerMemberName] string method = "", [CallerLineNumber] int lineNumber = 0)
-            => Log(new QLogEventArgs(LogLevel.Warning, ex, string.Empty, message, parameters, callerClass, method, lineNumber));
+        public static void Warning(Exception? ex, string message = "", object?[]? messageParameters = null, Dictionary<string, object?>? attachedProperties = null, string callerClass = "", [CallerMemberName] string method = "", [CallerLineNumber] int lineNumber = 0)
+            => Log(new QLogEventArgs(LogLevel.Warning, ex, string.Empty, message, messageParameters, attachedProperties, callerClass, method, lineNumber));
 
         /// <summary>
         /// Warning - without Exception
         /// </summary>
         /// <param name="title"></param>
         /// <param name="message"></param>
-        /// <param name="parameters"></param>
+        /// <param name="messageParameters"></param>
+        /// <param name="attachedProperties"></param>
         /// <param name="callerClass"></param>
         /// <param name="method"></param>
         /// <param name="lineNumber"></param>
-        public static void Warning(string title, string message, object?[]? parameters = null, string callerClass = "", [CallerMemberName] string method = "", [CallerLineNumber] int lineNumber = 0)
-            => Warning(null, title, message, parameters, callerClass, method, lineNumber);
+        public static void Warning(string title, string message, object?[]? messageParameters = null, Dictionary<string, object?>? attachedProperties = null, string callerClass = "", [CallerMemberName] string method = "", [CallerLineNumber] int lineNumber = 0)
+            => Warning(null, title, message, messageParameters, attachedProperties, callerClass, method, lineNumber);
 
         /// <summary>
         /// Warning - without Exception
         /// </summary>
         /// <param name="message"></param>
-        /// <param name="parameters"></param>
+        /// <param name="messageParameters"></param>
+        /// <param name="attachedProperties"></param>
         /// <param name="callerClass"></param>
         /// <param name="method"></param>
         /// <param name="lineNumber"></param>
-        public static void Warning(string message, object?[]? parameters = null, string callerClass = "", [CallerMemberName] string method = "", [CallerLineNumber] int lineNumber = 0)
-            => Warning(null, string.Empty, message, parameters, callerClass, method, lineNumber);
+        public static void Warning(string message, object?[]? messageParameters = null, Dictionary<string, object?>? attachedProperties = null, string callerClass = "", [CallerMemberName] string method = "", [CallerLineNumber] int lineNumber = 0)
+            => Warning(null, string.Empty, message, messageParameters, attachedProperties, callerClass, method, lineNumber);
         #endregion
         
         
@@ -271,49 +289,53 @@ namespace P42.Serilog.QuickLog
         /// <param name="ex"></param>
         /// <param name="title"></param>
         /// <param name="message"></param>
-        /// <param name="parameters"></param>
+        /// <param name="messageParameters"></param>
+        /// <param name="attachedProperties"></param>
         /// <param name="callerClass"></param>
         /// <param name="method"></param>
         /// <param name="lineNumber"></param>
         // ReSharper disable once MemberCanBePrivate.Global
-        public static void Error(Exception? ex, string title, string message, object?[]? parameters = null, string callerClass = "", [CallerMemberName] string method = "", [CallerLineNumber] int lineNumber = 0)
-            => Log(new QLogEventArgs(LogLevel.Error, ex, title, message, parameters, callerClass, method, lineNumber));
+        public static void Error(Exception? ex, string title, string message, object?[]? messageParameters = null, Dictionary<string, object?>? attachedProperties = null, string callerClass = "", [CallerMemberName] string method = "", [CallerLineNumber] int lineNumber = 0)
+            => Log(new QLogEventArgs(LogLevel.Error, ex, title, message, messageParameters, attachedProperties, callerClass, method, lineNumber));
 
         /// <summary>
         /// Error - with Exception
         /// </summary>
         /// <param name="ex"></param>
         /// <param name="message"></param>
-        /// <param name="parameters"></param>
+        /// <param name="messageParameters"></param>
+        /// <param name="attachedProperties"></param>
         /// <param name="callerClass"></param>
         /// <param name="method"></param>
         /// <param name="lineNumber"></param>
         // ReSharper disable once MemberCanBePrivate.Global
-        public static void Error(Exception? ex, string message = "", object?[]? parameters = null, string callerClass = "", [CallerMemberName] string method = "", [CallerLineNumber] int lineNumber = 0)
-            => Log(new QLogEventArgs(LogLevel.Error, ex, string.Empty, message, parameters, callerClass, method, lineNumber));
+        public static void Error(Exception? ex, string message = "", object?[]? messageParameters = null, Dictionary<string, object?>? attachedProperties = null, string callerClass = "", [CallerMemberName] string method = "", [CallerLineNumber] int lineNumber = 0)
+            => Log(new QLogEventArgs(LogLevel.Error, ex, string.Empty, message, messageParameters, attachedProperties, callerClass, method, lineNumber));
 
         /// <summary>
         /// Error - without Exception
         /// </summary>
         /// <param name="title"></param>
         /// <param name="message"></param>
-        /// <param name="parameters"></param>
+        /// <param name="messageParameters"></param>
+        /// <param name="attachedProperties"></param>
         /// <param name="callerClass"></param>
         /// <param name="method"></param>
         /// <param name="lineNumber"></param>
-        public static void Error(string title, string message, object?[]? parameters = null, string callerClass = "", [CallerMemberName] string method = "", [CallerLineNumber] int lineNumber = 0)
-            => Error(null, title, message, parameters, callerClass, method, lineNumber);
+        public static void Error(string title, string message, object?[]? messageParameters = null, Dictionary<string, object?>? attachedProperties = null, string callerClass = "", [CallerMemberName] string method = "", [CallerLineNumber] int lineNumber = 0)
+            => Error(null, title, message, messageParameters, attachedProperties, callerClass, method, lineNumber);
 
         /// <summary>
         /// Error - without Exception
         /// </summary>
         /// <param name="message"></param>
-        /// <param name="parameters"></param>
+        /// <param name="messageParameters"></param>
+        /// <param name="attachedProperties"></param>
         /// <param name="callerClass"></param>
         /// <param name="method"></param>
         /// <param name="lineNumber"></param>
-        public static void Error(string message, object?[]? parameters = null, string callerClass = "", [CallerMemberName] string method = "", [CallerLineNumber] int lineNumber = 0)
-            => Error(null, string.Empty, message, parameters, callerClass, method, lineNumber);
+        public static void Error(string message, object?[]? messageParameters = null, Dictionary<string, object?>? attachedProperties = null, string callerClass = "", [CallerMemberName] string method = "", [CallerLineNumber] int lineNumber = 0)
+            => Error(null, string.Empty, message, messageParameters, attachedProperties, callerClass, method, lineNumber);
         #endregion
         
         
@@ -324,102 +346,111 @@ namespace P42.Serilog.QuickLog
         /// <param name="ex"></param>
         /// <param name="title"></param>
         /// <param name="message"></param>
-        /// <param name="parameters"></param>
+        /// <param name="messageParameters"></param>
+        /// <param name="attachedProperties"></param>
         /// <param name="callerClass"></param>
         /// <param name="method"></param>
         /// <param name="lineNumber"></param>
         // ReSharper disable once MemberCanBePrivate.Global
-        public static void Fatal(Exception? ex, string title, string message, object?[]? parameters = null, string callerClass = "", [CallerMemberName] string method = "", [CallerLineNumber] int lineNumber = 0)
-            => Log(new QLogEventArgs(LogLevel.Fatal, ex, title, message, parameters, callerClass, method, lineNumber));
+        public static void Fatal(Exception? ex, string title, string message, object?[]? messageParameters = null, Dictionary<string, object?>? attachedProperties = null, string callerClass = "", [CallerMemberName] string method = "", [CallerLineNumber] int lineNumber = 0)
+            => Log(new QLogEventArgs(LogLevel.Fatal, ex, title, message, messageParameters, attachedProperties, callerClass, method, lineNumber));
 
         /// <summary>
         /// Fatal - with Exception
         /// </summary>
         /// <param name="ex"></param>
         /// <param name="message"></param>
-        /// <param name="parameters"></param>
+        /// <param name="messageParameters"></param>
+        /// <param name="attachedProperties"></param>
         /// <param name="callerClass"></param>
         /// <param name="method"></param>
         /// <param name="lineNumber"></param>
         // ReSharper disable once MemberCanBePrivate.Global
-        public static void Fatal(Exception? ex, string message = "", object?[]? parameters = null, string callerClass = "", [CallerMemberName] string method = "", [CallerLineNumber] int lineNumber = 0)
-            => Log(new QLogEventArgs(LogLevel.Fatal, ex, string.Empty, message, parameters, callerClass, method, lineNumber));
+        public static void Fatal(Exception? ex, string message = "", object?[]? messageParameters = null, Dictionary<string, object?>? attachedProperties = null, string callerClass = "", [CallerMemberName] string method = "", [CallerLineNumber] int lineNumber = 0)
+            => Log(new QLogEventArgs(LogLevel.Fatal, ex, string.Empty, message, messageParameters, attachedProperties, callerClass, method, lineNumber));
 
         /// <summary>
         /// Fatal - without Exception
         /// </summary>
         /// <param name="title"></param>
         /// <param name="message"></param>
-        /// <param name="parameters"></param>
+        /// <param name="messageParameters"></param>
+        /// <param name="attachedProperties"></param>
         /// <param name="callerClass"></param>
         /// <param name="method"></param>
         /// <param name="lineNumber"></param>
-        public static void Fatal(string title, string message, object?[]? parameters = null, string callerClass = "", [CallerMemberName] string method = "", [CallerLineNumber] int lineNumber = 0)
-            => Fatal(null, title, message, parameters, callerClass, method, lineNumber);
+        public static void Fatal(string title, string message, object?[]? messageParameters = null, Dictionary<string, object?>? attachedProperties = null, string callerClass = "", [CallerMemberName] string method = "", [CallerLineNumber] int lineNumber = 0)
+            => Fatal(null, title, message, messageParameters, attachedProperties, callerClass, method, lineNumber);
 
         /// <summary>
         /// Fatal - without Exception
         /// </summary>
         /// <param name="message"></param>
-        /// <param name="parameters"></param>
+        /// <param name="messageParameters"></param>
+        /// <param name="attachedProperties"></param>
         /// <param name="callerClass"></param>
         /// <param name="method"></param>
         /// <param name="lineNumber"></param>
-        public static void Fatal(string message, object?[]? parameters = null, string callerClass = "", [CallerMemberName] string method = "", [CallerLineNumber] int lineNumber = 0)
-            => Fatal(null, string.Empty, message, parameters, callerClass, method, lineNumber);
+        public static void Fatal(string message, object?[]? messageParameters = null, Dictionary<string, object?>? attachedProperties = null, string callerClass = "", [CallerMemberName] string method = "", [CallerLineNumber] int lineNumber = 0)
+            => Fatal(null, string.Empty, message, messageParameters, attachedProperties, callerClass, method, lineNumber);
         #endregion
         
         
         #region NotImplemented
+
         /// <summary>
         /// NotImplemented - with Exception
         /// </summary>
         /// <param name="ex"></param>
         /// <param name="title"></param>
         /// <param name="message"></param>
-        /// <param name="parameters"></param>
+        /// <param name="messageParameters"></param>
+        /// <param name="attachedProperties"></param>
         /// <param name="callerClass"></param>
         /// <param name="method"></param>
         /// <param name="lineNumber"></param>
         // ReSharper disable once MemberCanBePrivate.Global
-        public static void NotImplemented(Exception? ex, string title, string message, object?[]? parameters = null, string callerClass = "", [CallerMemberName] string method = "", [CallerLineNumber] int lineNumber = 0)
-            => Log(new QLogEventArgs(LogLevel.NotImplemented, ex, title, message, parameters, callerClass, method, lineNumber));
+        public static void NotImplemented(Exception? ex, string title, string message, object?[]? messageParameters = null, Dictionary<string, object?>? attachedProperties = null, string callerClass = "", [CallerMemberName] string method = "", [CallerLineNumber] int lineNumber = 0)
+            => Log(new QLogEventArgs(LogLevel.NotImplemented, ex, title, message, messageParameters, attachedProperties, callerClass, method, lineNumber));
 
         /// <summary>
         /// NotImplemented - with Exception
         /// </summary>
         /// <param name="ex"></param>
         /// <param name="message"></param>
-        /// <param name="parameters"></param>
+        /// <param name="messageParameters"></param>
+        /// <param name="attachedProperties"></param>
         /// <param name="callerClass"></param>
         /// <param name="method"></param>
         /// <param name="lineNumber"></param>
         // ReSharper disable once MemberCanBePrivate.Global
-        public static void NotImplemented(Exception? ex, string message = "", object?[]? parameters = null, string callerClass = "", [CallerMemberName] string method = "", [CallerLineNumber] int lineNumber = 0)
-            => Log(new QLogEventArgs(LogLevel.NotImplemented, ex, string.Empty, message, parameters, callerClass, method, lineNumber));
+        public static void NotImplemented(Exception? ex, string message = "", object?[]? messageParameters = null, Dictionary<string, object?>? attachedProperties = null, string callerClass = "", [CallerMemberName] string method = "", [CallerLineNumber] int lineNumber = 0)
+            => Log(new QLogEventArgs(LogLevel.NotImplemented, ex, string.Empty, message, messageParameters, attachedProperties, callerClass, method, lineNumber));
 
         /// <summary>
         /// NotImplemented - without Exception
         /// </summary>
         /// <param name="title"></param>
         /// <param name="message"></param>
-        /// <param name="parameters"></param>
+        /// <param name="messageParameters"></param>
+        /// <param name="attachedProperties"></param>
         /// <param name="callerClass"></param>
         /// <param name="method"></param>
         /// <param name="lineNumber"></param>
-        public static void NotImplemented(string title, string message, object?[]? parameters = null, string callerClass = "", [CallerMemberName] string method = "", [CallerLineNumber] int lineNumber = 0)
-            => NotImplemented(null, title, message, parameters, callerClass, method, lineNumber);
+        public static void NotImplemented(string title, string message, object?[]? messageParameters = null, Dictionary<string, object?>? attachedProperties = null, string callerClass = "", [CallerMemberName] string method = "", [CallerLineNumber] int lineNumber = 0)
+            => NotImplemented(null, title, message, messageParameters, attachedProperties, callerClass, method, lineNumber);
 
         /// <summary>
         /// NotImplemented - without Exception
         /// </summary>
         /// <param name="message"></param>
-        /// <param name="parameters"></param>
+        /// <param name="messageParameters"></param>
+        /// <param name="attachedProperties"></param>
         /// <param name="callerClass"></param>
         /// <param name="method"></param>
         /// <param name="lineNumber"></param>
-        public static void NotImplemented(string message, object?[]? parameters = null, string callerClass = "", [CallerMemberName] string method = "", [CallerLineNumber] int lineNumber = 0)
-            => NotImplemented(null, string.Empty, message, parameters, callerClass, method, lineNumber);
+        public static void NotImplemented(string message, object?[]? messageParameters = null, Dictionary<string, object?>? attachedProperties = null, string callerClass = "", [CallerMemberName] string method = "", [CallerLineNumber] int lineNumber = 0)
+            => NotImplemented(null, string.Empty, message, messageParameters, attachedProperties, callerClass, method, lineNumber);
         #endregion
         
         

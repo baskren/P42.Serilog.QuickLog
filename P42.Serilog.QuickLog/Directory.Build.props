@@ -44,9 +44,11 @@
 	</ItemGroup>
   
     <!-- PROJECT REFERENCES -->
+    <!-- Supposed to be implict in .net now?
     <ItemGroup>
   	    <PackageReference Include="Microsoft.SourceLink.GitHub" Version="1.1.1" PrivateAssets="All"/>
-    </ItemGroup>	
+    </ItemGroup>
+    -->	
 	
     <!-- https://docs.microsoft.com/en-us/visualstudio/msbuild/msbuild-targets?view=vs-2022#default-build-targets -->
     <Target Name="B1" BeforeTargets="BeforeBuild">

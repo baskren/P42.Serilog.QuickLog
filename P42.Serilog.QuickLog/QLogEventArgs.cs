@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
-using System.Text;
+using Serilog;
+using Serilog.Core;
 using Serilog.Events;
 using Serilog.Formatting.Display;
 
@@ -9,7 +11,6 @@ namespace P42.Serilog.QuickLog
 {
     public class QLogEventArgs : EventArgs
     {
-        internal const string TitleMarker = "{Title}⁞";
         /// <summary>
         /// Level of Message
         /// </summary>
@@ -50,7 +51,16 @@ namespace P42.Serilog.QuickLog
         // ReSharper disable once UnusedAutoPropertyAccessor.Global
         // ReSharper disable once PropertyCanBeMadeInitOnly.Global
         // ReSharper disable once MemberCanBeProtected.Global
-        public readonly List<object?> Parameters;
+        public readonly List<object?> MessageParameters;
+        
+        /// <summary>
+        /// Non-message properties
+        /// </summary>
+        // ReSharper disable once MemberCanBePrivate.Global
+        // ReSharper disable once UnusedAutoPropertyAccessor.Global
+        // ReSharper disable once PropertyCanBeMadeInitOnly.Global
+        // ReSharper disable once MemberCanBeProtected.Global
+        public readonly Dictionary<string, object?> AttachedProperties;
         
         /// <summary>
         /// Method that created message
@@ -66,8 +76,6 @@ namespace P42.Serilog.QuickLog
         // ReSharper disable once UnusedAutoPropertyAccessor.Global
         public int CallerLineNumber { get; private set; }
 
-
-        protected virtual string ToStringSupplement { get; } = "";
         
         private MessageTemplateTextFormatter? Formatter => field ??= new MessageTemplateTextFormatter(MessageTemplate);
 
@@ -77,51 +85,89 @@ namespace P42.Serilog.QuickLog
         /// <param name="logLevel"></param>
         /// <param name="exception"></param>
         /// <param name="title"></param>
-        /// <param name="messageTemplate"></param>
-        /// <param name="parameters"></param>
+        /// <param name="messageTemplate">Serilog Message Template</param>
+        /// <param name="messageParameters">Serilog Message Template Parameters</param>
+        /// <param name="attachedProperties">Non-message properties</param>
         /// <param name="callerClass"></param>
         /// <param name="callerMethod"></param>
         /// <param name="lineNumber"></param>
-        public QLogEventArgs(LogLevel logLevel, Exception? exception, string title, string messageTemplate, object?[]? parameters, string callerClass, string callerMethod, int lineNumber)
+        [MessageTemplateFormatMethod("messageTemplate")]
+        public QLogEventArgs(LogLevel logLevel, Exception? exception, string title, string messageTemplate, object?[]? messageParameters, Dictionary<string,object?>? attachedProperties, string callerClass, string callerMethod, int lineNumber)
         {
             Level = logLevel;
             Exception = exception;
             Title = title;
-            var builder = new StringBuilder();
-            if (!string.IsNullOrEmpty(Title))
-                builder.Append(TitleMarker);
-            MessageTemplate = builder.Append(messageTemplate)
-                .Append("{NewLine}{CallerClass}.{CallerMethod}:{CallerLineNumber}{NewLine}{Exception}")
-                .ToString();
-            Parameters = new List<object?>(parameters ?? []);
-            Parameters.Insert(0, Title);
-            Parameters.Add(callerClass);
-            Parameters.Add(callerMethod);
-            Parameters.Add(lineNumber);
+            MessageTemplate = messageTemplate;
+            MessageParameters = new List<object?>(messageParameters ?? []);
+            MessageParameters.Insert(0, Title);
+            MessageParameters.Add(callerClass);
+            MessageParameters.Add(callerMethod);
+            MessageParameters.Add(lineNumber);
             CallerClass = callerClass;
             CallerMethod = callerMethod;
             CallerLineNumber= lineNumber;
+
+            AttachedProperties = attachedProperties ?? new Dictionary<string, object?>();
+            AttachedProperties.TryAdd("QLogLevel", Level.ToString());
+            AttachedProperties.TryAdd("QLogTitle", title);
+            AttachedProperties.TryAdd("CallerClass", callerClass);
+            AttachedProperties.TryAdd("CallerMethod", callerMethod);
+            AttachedProperties.TryAdd("CallerLineNumber", lineNumber);
         }
 
-        public LogEvent AsSerilogEvent()
+        private LogEvent AsSerilogEvent()
         {
-            // Snapshot the parameters array to avoid races with concurrent mutation.
-            var snapshot = Parameters.ToArray();
-
-            if (!global::Serilog.Log.Logger.BindMessageTemplate(MessageTemplate, snapshot, out var parsedTemplate, out var boundProperties))
-            {
-                var exception = new Exception("Cannot acquire Serilog Event");
-                throw exception;
-            }
-            var currentActivity = System.Diagnostics.Activity.Current;
-            return new LogEvent(
+            // ReSharper disable once TemplateIsNotCompileTimeConstantProblem
+            if (!Log.BindMessageTemplate(MessageTemplate, [.. MessageParameters], out var parsedTemplate,
+                    out var boundProperties))
+                throw new Exception("Cannot acquire Serilog Event");
+            
+            var seriEvent = new LogEvent(
                 DateTimeOffset.Now,
                 Level.ToSerilogLevel(),
                 Exception,
                 parsedTemplate,
                 boundProperties,
-                currentActivity?.TraceId ?? default,
-                currentActivity?.SpanId ?? default);
+                Activity.Current?.TraceId ?? default,
+                Activity.Current?.SpanId ?? default);
+
+            return seriEvent;
+            
+        }
+
+        private static bool IsSimpleType(object? obj)
+        {
+            if (obj == null)
+                return false;
+            var type = obj.GetType();
+            // Handle Nullable<T> if passed via reflection/boxing
+            type = Nullable.GetUnderlyingType(type) ?? type;
+            return type.IsPrimitive 
+                   || type.IsEnum
+                   || type == typeof(string)
+                   || type == typeof(decimal)
+                   || type == typeof(DateTime)
+                   || type == typeof(DateTimeOffset)
+                   || type == typeof(TimeSpan)
+                   || type == typeof(Guid);
+        }
+
+        public void ToSerilog()
+        {
+            ILogger? logger=null;
+            foreach (var property in AttachedProperties)
+            {
+                var isSimpleType = IsSimpleType(property.Value);
+                logger = logger?.ForContext(property.Key, property.Value ?? "null", !isSimpleType) ??
+                         Log.ForContext(property.Key, property.Value ?? "null", !isSimpleType);
+            }
+
+            var serilogEvent = AsSerilogEvent();
+            
+            if (logger==null)
+                Log.Write(serilogEvent);
+            else
+                logger.Write(serilogEvent);
         }
         
         /// <summary>

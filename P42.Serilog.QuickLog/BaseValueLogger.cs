@@ -1,7 +1,9 @@
 using System;
+using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
+using Serilog.Core;
 
 namespace P42.Serilog.QuickLog
 {
@@ -10,6 +12,13 @@ namespace P42.Serilog.QuickLog
 
         #region Properties
 
+        private T? GetStoredValue()
+        {
+            if (_tcs.Task.Status == TaskStatus.RanToCompletion)
+                return _tcs.Task.Result;
+            return (T?)AttachedProperties.GetValueOrDefault("QLogBaseValue");
+        }
+        
         // ReSharper disable once MemberCanBePrivate.Global
         public virtual T? Value
         {
@@ -18,10 +27,7 @@ namespace P42.Serilog.QuickLog
                 try
                 {
                     _semaphore.Wait();
-                    var result = _tcs.Task.Status == TaskStatus.RanToCompletion
-                        ? _tcs.Task.Result
-                        : field;
-                    return result;
+                    return GetStoredValue();
                 }            
                 finally
                 {
@@ -34,10 +40,15 @@ namespace P42.Serilog.QuickLog
                 try
                 {
                     _semaphore.Wait();
-                    if (Equals(field, value)) return;
-                    field = value;
-                    Parameters![_valueIndex] = value;
-                    QLog.Log(this);
+                    var storedValue = GetStoredValue();
+                    if (AttachedProperties["QLogBaseValueStatus"] is not ValueLoggerStatus storedStatus)
+                        storedStatus = ValueLoggerStatus.Pending;
+                    AttachedProperties["QLogBaseValueStatus"] = Status;
+                    if (!Equals(value,storedValue) || storedStatus != Status)
+                    {
+                        AttachedProperties["QLogBaseValue"] = value;
+                        QLog.Log(this);
+                    }
                 }
                 finally
                 {
@@ -84,11 +95,11 @@ namespace P42.Serilog.QuickLog
         #region Fields
         private CancellationToken CancellationToken { get; }
         private readonly TaskCompletionSource<T?> _tcs;
-        private readonly int _valueIndex;
         //private readonly Lock _lock = new Lock();
         private readonly SemaphoreSlim _semaphore = new(1, 1);
         #endregion
 
+        
         #region IDisposable
 
         /// <summary>
@@ -103,7 +114,8 @@ namespace P42.Serilog.QuickLog
         ~BaseValueLogger()
         {
             // Defensive: ensure semaphore handle is released even if caller forgets.
-            try { _semaphore.Dispose(); } catch { }
+            // ReSharper disable once RedundantEmptyFinallyBlock
+            try { _semaphore.Dispose(); } finally { }
         }
 
         #endregion
@@ -112,6 +124,7 @@ namespace P42.Serilog.QuickLog
         #region Constructor
         // ReSharper disable once MemberCanBeProtected.Global
 #pragma warning disable CA1068
+        [MessageTemplateFormatMethod("messageTemplate")]
         protected BaseValueLogger(
 #pragma warning restore CA1068
             LogLevel level,
@@ -119,24 +132,18 @@ namespace P42.Serilog.QuickLog
             string messageTemplate,
             object?[]?  messageParameters = null,
             T? startingValue = default,
+            Dictionary<string, object?>? attachedProperties = null,
             CancellationToken cancellationToken = default,
             string callerClass = "",
             [CallerMemberName] string callerMethod = "",
             [CallerLineNumber] int lineNumber = 0)
-            : base(level, null, title, messageTemplate, messageParameters, callerClass, callerMethod, lineNumber)
+            : base(level, null, title, messageTemplate, messageParameters, attachedProperties, callerClass, callerMethod, lineNumber)
         {
             if (startingValue is null) 
                 throw new ArgumentNullException(nameof(startingValue));
             
-            var titleIndex = MessageTemplate.StartsWith(TitleMarker, StringComparison.Ordinal)
-                ? TitleMarker.Length
-                : 0;
-            if (titleIndex > 0)
-                _valueIndex = 1;
-
-            MessageTemplate = MessageTemplate.Insert(titleIndex, "[{value}]");
             // ReSharper disable once VirtualMemberCallInConstructor
-            Parameters.Insert(_valueIndex, Value);
+            AttachedProperties.Add("QLogValue", Value);
          
             CancellationToken = cancellationToken;
             _tcs = new TaskCompletionSource<T?>(CancellationToken);
@@ -201,10 +208,10 @@ namespace P42.Serilog.QuickLog
     
     public enum ValueLoggerStatus
     {
-        Faulted,
         Pending,
+        Faulted,
         Cancelled,
-        Complete
+        Complete,
     }
 
 }

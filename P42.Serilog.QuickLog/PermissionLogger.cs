@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using System.Threading;
 
@@ -8,7 +9,8 @@ namespace P42.Serilog.QuickLog;
 public class PermissionLogger(
     string title,
     string messageTemplate,
-    object?[]? parameters = null,
+    object?[]? messageParameters = null,
+    Dictionary<string, object?>? attachedProperties = null,
     CancellationToken cancellationToken = default,
     string callerClass = "",
     [CallerMemberName] string callerMethod = "",
@@ -16,8 +18,9 @@ public class PermissionLogger(
     : BaseValueLogger<PermissionState>(LogLevel.Permission,
         title,
         messageTemplate,
-        parameters,
+        messageParameters,
         PermissionState.Pending,
+        attachedProperties,
         cancellationToken,
         callerClass, callerMethod, lineNumber)
 {
@@ -40,19 +43,18 @@ public class PermissionLogger(
         
         
 
-    protected override string ToStringSupplement => $"Permission: [{Value}]";
-        
     #endregion
         
         
     public PermissionLogger(
         string messageTemplate,
-        object?[]? parameters = null,
+        object?[]? messageParameters = null,
+        Dictionary<string, object?>? attachedProperties = null,
         CancellationToken cancellationToken = default,
         string callerClass = "",
         [CallerMemberName] string callerMethod = "",
         [CallerLineNumber] int lineNumber = 0) 
-        : this(string.Empty, messageTemplate, parameters, cancellationToken, callerClass, callerMethod, lineNumber)
+        : this(string.Empty, messageTemplate, messageParameters, attachedProperties, cancellationToken, callerClass, callerMethod, lineNumber)
     { }
 
 
