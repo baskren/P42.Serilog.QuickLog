@@ -13,7 +13,7 @@ namespace P42.Serilog.QuickLog
 
 
         /// <summary>
-        /// The Value property uses the AttachedProperties["QLogBaseValue"] as its backing store and logs changes
+        /// The Value property uses the AttachedPropertiesStore["QLogBaseValue"] as its backing store and logs changes
         /// </summary>
         // ReSharper disable once MemberCanBePrivate.Global
         public virtual T? Value
@@ -23,7 +23,7 @@ namespace P42.Serilog.QuickLog
                 Semaphore.Wait();
                 try
                 {
-                    return (T?)AttachedProperties.GetValueOrDefault("QLogBaseValue");
+                    return (T?)AttachedPropertiesStore.GetValueOrDefault("QLogBaseValue");
                 }
                 finally
                 {
@@ -37,8 +37,8 @@ namespace P42.Serilog.QuickLog
                 Semaphore.Wait();
                 try
                 {
-                    var storedValue = (T?)AttachedProperties.GetValueOrDefault("QLogBaseValue");
-                    AttachedProperties["QLogBaseValue"] = value;
+                    var storedValue = (T?)AttachedPropertiesStore.GetValueOrDefault("QLogBaseValue");
+                    AttachedPropertiesStore["QLogBaseValue"] = value;
                     changed = !Equals(value, storedValue);
                     // Serilog enumerates AttachedProperties: must happen under the lock
                     if (changed)
@@ -53,6 +53,26 @@ namespace P42.Serilog.QuickLog
                 if (changed)
                     QLog.RaiseLogged(this);
                 WeakValueEventManager.RaiseEvent(this, value, nameof(ValueChanged));
+            }
+        }
+
+        /// <summary>
+        /// A snapshot of the attached properties, copied under Semaphore: safe to enumerate while another thread
+        /// changes Value or Status.  Do not read while holding Semaphore.
+        /// </summary>
+        public override IReadOnlyDictionary<string, object?> AttachedProperties
+        {
+            get
+            {
+                Semaphore.Wait();
+                try
+                {
+                    return new Dictionary<string, object?>(AttachedPropertiesStore);
+                }
+                finally
+                {
+                    Semaphore.Release();
+                }
             }
         }
 

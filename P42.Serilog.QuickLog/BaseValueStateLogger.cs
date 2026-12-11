@@ -10,7 +10,7 @@ namespace P42.Serilog.QuickLog;
 /// </summary>
 /// <remarks>
 /// Thread safety: every read or write of AttachedProperties, and every state transition, happens under
-/// <see cref="BaseValueLogger{T}.Semaphore"/>.  The stored status (AttachedProperties["QLogBaseValueStatus"]) is the
+/// <see cref="BaseValueLogger{T}.Semaphore"/>.  The stored status (AttachedPropertiesStore["QLogBaseValueStatus"]) is the
 /// single source of truth: a transition out of Pending is claimed under the lock, and the TaskCompletionSource is
 /// completed in the same critical section, so the two can never disagree.  Events (ValueChanged, StatusChanged,
 /// QLog.Logged) are raised outside the lock, because SemaphoreSlim is not reentrant.
@@ -34,7 +34,7 @@ public class BaseValueStateLogger<T>(
     #region  Properties
     // ReSharper disable once MemberCanBePrivate.Global
     /// <summary>
-    /// The Value property uses the AttachedProperties["QLogBaseValue"] as its backing store and logs changes.
+    /// The Value property uses the AttachedPropertiesStore["QLogBaseValue"] as its backing store and logs changes.
     /// Once Status is no longer Pending, sets are ignored.
     /// </summary>
     public override T? Value
@@ -44,7 +44,7 @@ public class BaseValueStateLogger<T>(
     }
 
     /// <summary>
-    /// The Status property uses AttachedProperties["QLogBaseValueStatus"] as its backing store
+    /// The Status property uses AttachedPropertiesStore["QLogBaseValueStatus"] as its backing store
     /// </summary>
     // ReSharper disable once MemberCanBePrivate.Global
     // ReSharper disable once MemberCanBeProtected.Global
@@ -68,7 +68,7 @@ public class BaseValueStateLogger<T>(
     /// Only call while holding Semaphore
     /// </summary>
     private ValueLoggerStatus StatusUnlocked
-        => AttachedProperties.GetValueOrDefault("QLogBaseValueStatus") is ValueLoggerStatus status
+        => AttachedPropertiesStore.GetValueOrDefault("QLogBaseValueStatus") is ValueLoggerStatus status
             ? status
             : ValueLoggerStatus.Pending;
 
@@ -122,15 +122,15 @@ public class BaseValueStateLogger<T>(
 
     /// <summary>
     /// Called from the base constructor: the derived constructor body has NOT run yet, so the starting value is
-    /// stored without calling IsValueCompletedTest (which may depend on derived state, e.g. ProgressLogger.CompleteValue).
+    /// stored without calling IsValueCompletedTest.
     /// </summary>
     protected override void OnInitialize(T? value)
     {
         Semaphore.Wait();
         try
         {
-            AttachedProperties["QLogBaseValue"] = value;
-            AttachedProperties["QLogBaseValueStatus"] = ValueLoggerStatus.Pending;
+            AttachedPropertiesStore["QLogBaseValue"] = value;
+            AttachedPropertiesStore["QLogBaseValueStatus"] = ValueLoggerStatus.Pending;
             QLog.WriteToSerilog(this);
         }
         finally
@@ -188,20 +188,23 @@ public class BaseValueStateLogger<T>(
     /// <returns>true if this call completed the logger</returns>
     private bool SetValue(T? value, bool forceComplete)
     {
-        bool changed, completed;
+        // Evaluated before taking the lock: the test may be user code (ProgressLogger.ValueCompletionTest), which
+        // must be free to read Value or Status (SemaphoreSlim is not reentrant).  It decides from `value` alone, so
+        // evaluating it outside the lock does not break the atomic store-and-complete below.
+        var completed = forceComplete || IsValueCompletedTest(value);
+        bool changed;
         Semaphore.Wait();
         try
         {
             // Checked under the lock: once terminal, no further value can be stored
             if (StatusUnlocked != ValueLoggerStatus.Pending)
                 return false;
-            var oldValue = (T?)AttachedProperties.GetValueOrDefault("QLogBaseValue");
-            AttachedProperties["QLogBaseValue"] = value;
+            var oldValue = (T?)AttachedPropertiesStore.GetValueOrDefault("QLogBaseValue");
+            AttachedPropertiesStore["QLogBaseValue"] = value;
             changed = !Equals(value, oldValue);
-            completed = forceComplete || IsValueCompletedTest(value);
             if (completed)
             {
-                AttachedProperties["QLogBaseValueStatus"] = ValueLoggerStatus.RanToCompletion;
+                AttachedPropertiesStore["QLogBaseValueStatus"] = ValueLoggerStatus.RanToCompletion;
                 _tcs.TrySetResult(value);   // cannot fail: only the caller that claimed the transition gets here
             }
             else if (changed)
@@ -232,7 +235,7 @@ public class BaseValueStateLogger<T>(
         {
             if (StatusUnlocked != ValueLoggerStatus.Pending)
                 return false;
-            AttachedProperties["QLogBaseValueStatus"] = status;
+            AttachedPropertiesStore["QLogBaseValueStatus"] = status;
             return completeTask();
         }
         finally
@@ -268,9 +271,14 @@ public class BaseValueStateLogger<T>(
         => TryTerminate(ValueLoggerStatus.Faulted, () => _tcs.TrySetException(exception));
 
     /// <summary>
-    /// A test used by derived classes to check if the Value property is at the completed value.
-    /// Called while holding Semaphore: overrides must not read Value or Status (SemaphoreSlim is not reentrant).
+    /// A test used by derived classes to check if <paramref name="value"/> completes the logger.
+    /// Called before <paramref name="value"/> is stored, without holding Semaphore: decide from
+    /// <paramref name="value"/>, not from Value (which still holds the previous value).
     /// </summary>
+    /// <remarks>
+    /// Can be called before the derived constructor body runs (a Logged subscriber or a cancellation callback can
+    /// reach the logger from the base constructor): any state it uses must be set by a field initializer.
+    /// </remarks>
     /// <param name="value"></param>
     /// <returns></returns>
     protected virtual bool IsValueCompletedTest(T? value)

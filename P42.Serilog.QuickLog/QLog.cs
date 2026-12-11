@@ -55,13 +55,13 @@ namespace P42.Serilog.QuickLog
         }
 
         /// <summary>
-        /// Write to Serilog only (no Logged event). Lets callers hold a lock while
-        /// args.AttachedProperties is enumerated, without holding it while subscribers run.
+        /// Write to Serilog only (no Logged event), enumerating args' backing store directly.  A value logger calls
+        /// this while holding its lock, and raises the Logged event after releasing it.
         /// </summary>
         internal static void WriteToSerilog(QLogEventArgs args)
         {
             if (args.Level == LogLevel.None) return;
-            args.ToSerilog();
+            args.ToSerilogFromStore();
         }
 
         /// <summary>
@@ -71,7 +71,7 @@ namespace P42.Serilog.QuickLog
         {
             if (args.Level == LogLevel.None) return;
             if ((args.Level & SilentLevels) == 0)
-                LoggedEventManager.RaiseEvent(args, nameof(Logged));
+                LoggedEventManager.RaiseEvent(null, args, nameof(Logged));   // static event: no sender
         }
 
         #region Convenience Methods

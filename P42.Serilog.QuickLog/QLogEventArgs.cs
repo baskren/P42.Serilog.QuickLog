@@ -54,13 +54,19 @@ namespace P42.Serilog.QuickLog
         public readonly List<object?> MessageParameters;
         
         /// <summary>
-        /// Non-message properties
+        /// Non-message properties (read-only).
         /// </summary>
+        /// <remarks>
+        /// A value logger changes its properties from other threads, so it returns a snapshot taken under its lock:
+        /// enumerate the returned dictionary freely, but read the property again to see later changes.
+        /// </remarks>
         // ReSharper disable once MemberCanBePrivate.Global
-        // ReSharper disable once UnusedAutoPropertyAccessor.Global
-        // ReSharper disable once PropertyCanBeMadeInitOnly.Global
-        // ReSharper disable once MemberCanBeProtected.Global
-        public readonly Dictionary<string, object?> AttachedProperties;
+        public virtual IReadOnlyDictionary<string, object?> AttachedProperties => AttachedPropertiesStore;
+
+        /// <summary>
+        /// Backing store for <see cref="AttachedProperties"/>.  Value loggers read and write it only under their lock.
+        /// </summary>
+        private protected readonly Dictionary<string, object?> AttachedPropertiesStore;
         
         /// <summary>
         /// Method that created message
@@ -108,14 +114,14 @@ namespace P42.Serilog.QuickLog
             CallerLineNumber= lineNumber;
 
             // Copy: never write into (or share) the caller's dictionary - loggers add keys to it and lock around it
-            AttachedProperties = attachedProperties is null
+            AttachedPropertiesStore = attachedProperties is null
                 ? new Dictionary<string, object?>()
                 : new Dictionary<string, object?>(attachedProperties);
-            AttachedProperties.TryAdd("QLogLevel", Level.ToString());
-            AttachedProperties.TryAdd("QLogTitle", title);
-            AttachedProperties.TryAdd("CallerClass", callerClass);
-            AttachedProperties.TryAdd("CallerMethod", callerMethod);
-            AttachedProperties.TryAdd("CallerLineNumber", lineNumber);
+            AttachedPropertiesStore.TryAdd("QLogLevel", Level.ToString());
+            AttachedPropertiesStore.TryAdd("QLogTitle", title);
+            AttachedPropertiesStore.TryAdd("CallerClass", callerClass);
+            AttachedPropertiesStore.TryAdd("CallerMethod", callerMethod);
+            AttachedPropertiesStore.TryAdd("CallerLineNumber", lineNumber);
         }
 
         /// <summary>
@@ -165,13 +171,23 @@ namespace P42.Serilog.QuickLog
         /// <summary>
         /// Write to Serilog's Log.Logger.  Does nothing if Log.Logger is not configured (nowhere to write to).
         /// </summary>
+        /// <remarks>Uses <see cref="AttachedProperties"/>, so a value logger is written from a snapshot.</remarks>
         public void ToSerilog()
+            => ToSerilog(AttachedProperties);
+
+        /// <summary>
+        /// Write to Serilog straight from the backing store.  A value logger's caller must hold its lock.
+        /// </summary>
+        internal void ToSerilogFromStore()
+            => ToSerilog(AttachedPropertiesStore);
+
+        private void ToSerilog(IEnumerable<KeyValuePair<string, object?>> properties)
         {
             if (AsSerilogEvent(Log.Logger) is not { } serilogEvent)
                 return;
 
             ILogger? logger=null;
-            foreach (var property in AttachedProperties)
+            foreach (var property in properties)
             {
                 var isSimpleType = IsSimpleType(property.Value);
                 logger = logger?.ForContext(property.Key, property.Value ?? "null", !isSimpleType) ??
