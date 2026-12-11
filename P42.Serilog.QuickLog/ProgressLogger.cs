@@ -4,7 +4,7 @@ using System.Threading;
 
 namespace P42.Serilog.QuickLog;
 
-public class ProgressLogger : BaseValueLogger<double>
+public class ProgressLogger : BaseValueStateLogger<double>
 {
 
     #region Properties

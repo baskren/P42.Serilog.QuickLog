@@ -13,7 +13,7 @@ namespace MyApp
             }
             catch (Exception ex)
             {
-                QLog.Error(this, ex);
+                QLog.Error(ex, callerClass: nameof(MyClass));
             }
 
         }

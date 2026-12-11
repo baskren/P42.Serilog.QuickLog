@@ -20,10 +20,10 @@ namespace P42.Serilog.QuickLog
         {
             get
             {
+                Semaphore.Wait();
                 try
                 {
-                    Semaphore.Wait();
-                    return (T?)AttachedProperties.GetValueOrDefault("QLogBaseValue");;
+                    return (T?)AttachedProperties.GetValueOrDefault("QLogBaseValue");
                 }
                 finally
                 {
@@ -33,21 +33,45 @@ namespace P42.Serilog.QuickLog
             // ReSharper disable once PropertyCanBeMadeInitOnly.Global
             set
             {
+                bool changed;
+                Semaphore.Wait();
                 try
                 {
-                    Semaphore.Wait();
-                    var storedValue = (T?)AttachedProperties.GetValueOrDefault("QLogBaseValue");;
+                    var storedValue = (T?)AttachedProperties.GetValueOrDefault("QLogBaseValue");
                     AttachedProperties["QLogBaseValue"] = value;
-                    if (!Equals(value, storedValue))
-                        QLog.Log(this);
+                    changed = !Equals(value, storedValue);
+                    // Serilog enumerates AttachedProperties: must happen under the lock
+                    if (changed)
+                        QLog.WriteToSerilog(this);
                 }
                 finally
                 {
                     Semaphore.Release();
                 }
 
+                // Subscribers run outside the lock (SemaphoreSlim is not reentrant: a handler reading Value would deadlock)
+                if (changed)
+                    QLog.RaiseLogged(this);
                 WeakValueEventManager.RaiseEvent(this, value, nameof(ValueChanged));
             }
+        }
+
+        /// <summary>
+        /// Log this instance: the Serilog write (which enumerates AttachedProperties) is done under Semaphore,
+        /// the QLog.Logged event is raised after it is released.  Do not call while holding Semaphore.
+        /// </summary>
+        protected void LogLocked()
+        {
+            Semaphore.Wait();
+            try
+            {
+                QLog.WriteToSerilog(this);
+            }
+            finally
+            {
+                Semaphore.Release();
+            }
+            QLog.RaiseLogged(this);
         }
 
         #endregion

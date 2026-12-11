@@ -5,93 +5,82 @@ using System.Threading.Tasks;
 
 namespace P42.Serilog.QuickLog;
 
+/// <summary>
+/// A BaseValueLogger with a terminal state (completed, canceled or faulted).
+/// </summary>
+/// <remarks>
+/// Thread safety: every read or write of AttachedProperties, and every state transition, happens under
+/// <see cref="BaseValueLogger{T}.Semaphore"/>.  The stored status (AttachedProperties["QLogBaseValueStatus"]) is the
+/// single source of truth: a transition out of Pending is claimed under the lock, and the TaskCompletionSource is
+/// completed in the same critical section, so the two can never disagree.  Events (ValueChanged, StatusChanged,
+/// QLog.Logged) are raised outside the lock, because SemaphoreSlim is not reentrant.
+/// </remarks>
 public class BaseValueStateLogger<T>(
-    LogLevel level, 
-    string title, 
-    string messageTemplate, 
-    object?[]? messageParameters = null, 
-    T? value = default, 
-    Dictionary<string, object?>? attachedProperties = null, 
-    CancellationToken cancellationToken = default, 
-    string callerClass = "", 
-    string callerMethod = "", 
+    LogLevel level,
+    string title,
+    string messageTemplate,
+    object?[]? messageParameters = null,
+    T? value = default,
+    Dictionary<string, object?>? attachedProperties = null,
+    CancellationToken cancellationToken = default,
+    string callerClass = "",
+    string callerMethod = "",
     int lineNumber = 0)  : BaseValueLogger<T>(level, title, messageTemplate, messageParameters, value, attachedProperties, callerClass, callerMethod, lineNumber)
 {
     #region  Properties
     // ReSharper disable once MemberCanBePrivate.Global
     /// <summary>
     /// The Value property uses the AttachedProperties["QLogBaseValue"] as its backing store and logs changes.
-    /// Complete state changes are set here.  
+    /// Once Status is no longer Pending, sets are ignored.
     /// </summary>
     public override T? Value
     {
-        get
-        {
-            try
-            {
-                Semaphore.Wait();
-                return (T?)AttachedProperties.GetValueOrDefault("QLogBaseValue");
-            }            
-            finally
-            {
-                Semaphore.Release();
-            }
-        }            
         // ReSharper disable once PropertyCanBeMadeInitOnly.Global
-        set
-        {
-            if (Status != ValueLoggerStatus.Pending || _tcs.Task.IsCompleted)
-                return;
-            var oldValue = (T?)AttachedProperties.GetValueOrDefault("QLogBaseValue");
-            try
-            {
-                Semaphore.Wait();
-                AttachedProperties["QLogBaseValue"] = value;
-                var newStatus = Status;
-                if (IsValueCompletedTest(value)) 
-                    newStatus = ValueLoggerStatus.RanToCompletion;
-                AttachedProperties["QLogBaseValueStatus"] = newStatus;
-            }
-            finally
-            {
-                Semaphore.Release();
-            }
-            if (!Equals(value,oldValue))
-                QLog.Log(this);
-            if (!Equals(value,oldValue))
-                WeakValueEventManager.RaiseEvent(this, value, nameof(ValueChanged));
-            if (TaskStatus == ValueLoggerStatus.Pending
-                && Status == ValueLoggerStatus.RanToCompletion)
-                _tcs.TrySetResult(value);
-        }
+        set => SetValue(value, forceComplete: false);
     }
 
     /// <summary>
     /// The Status property uses AttachedProperties["QLogBaseValueStatus"] as its backing store
     /// </summary>
     // ReSharper disable once MemberCanBePrivate.Global
+    // ReSharper disable once MemberCanBeProtected.Global
     public ValueLoggerStatus Status
-        => (ValueLoggerStatus)(AttachedProperties.GetValueOrDefault("QLogBaseValueStatus") ??
-                               ValueLoggerStatus.Pending);
-
-    private ValueLoggerStatus TaskStatus => _tcs.Task.Status switch
     {
-        System.Threading.Tasks.TaskStatus.Faulted => ValueLoggerStatus.Faulted,
-        System.Threading.Tasks.TaskStatus.Canceled => ValueLoggerStatus.Cancelled,
-        System.Threading.Tasks.TaskStatus.RanToCompletion => ValueLoggerStatus.RanToCompletion,
-        _ => ValueLoggerStatus.Pending
-    };
-    
+        get
+        {
+            Semaphore.Wait();
+            try
+            {
+                return StatusUnlocked;
+            }
+            finally
+            {
+                Semaphore.Release();
+            }
+        }
+    }
+
+    /// <summary>
+    /// Only call while holding Semaphore
+    /// </summary>
+    private ValueLoggerStatus StatusUnlocked
+        => AttachedProperties.GetValueOrDefault("QLogBaseValueStatus") is ValueLoggerStatus status
+            ? status
+            : ValueLoggerStatus.Pending;
+
     // ReSharper disable once UnusedAutoPropertyAccessor.Global
     /// <summary>
     /// Used by Platform implementation classes
     /// </summary>
-    public bool IsVisible { get; private set; }
-
+    public bool IsVisible
+    {
+        get => _isVisible;
+        private set => _isVisible = value;
+    }
 
     #endregion
 
-    
+
     #region Events
 
     private readonly AsyncAwaitBestPractices.WeakEventManager<ValueLoggerStatus> _weakStatusEventManager = new();
@@ -105,74 +94,150 @@ public class BaseValueStateLogger<T>(
     #endregion
 
 
-    
+
     #region  Fields
 
-    private readonly TaskCompletionSource<T?> _tcs = new(cancellationToken);
-    private bool _isCompleteSet;
-    
-    #endregion
-    
+    // Field initializers run before the base constructor, so these are ready when OnInitialize is called from it.
+    // RunContinuationsAsynchronously: completing the TCS (done under Semaphore) must never run awaiters inline.
+    private readonly TaskCompletionSource<T?> _tcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly CancellationToken _cancellationToken = cancellationToken;
+    private CancellationTokenRegistration _cancellationRegistration;
+    private volatile bool _isVisible;
 
+    #endregion
+
+
+    /// <summary>
+    /// Called from the base constructor: the derived constructor body has NOT run yet, so the starting value is
+    /// stored without calling IsValueCompletedTest (which may depend on derived state, e.g. ProgressLogger.CompleteValue).
+    /// </summary>
     protected override void OnInitialize(T? value)
     {
-        Task.Run(async () =>
+        Semaphore.Wait();
+        try
         {
-            await _tcs.Task;
-            QLog.Log(this);
+            AttachedProperties["QLogBaseValue"] = value;
+            AttachedProperties["QLogBaseValueStatus"] = ValueLoggerStatus.Pending;
+            QLog.WriteToSerilog(this);
+        }
+        finally
+        {
+            Semaphore.Release();
+        }
+        QLog.RaiseLogged(this);
+
+        // Register after the initial state is stored: an already-canceled token invokes the callback synchronously.
+        if (_cancellationToken.CanBeCanceled)
+            _cancellationRegistration = _cancellationToken.Register(() => TrySetCancelled());
+
+        // ContinueWith (not await) so a canceled/faulted task does not throw and skip the final log/event.
+        _tcs.Task.ContinueWith(_ =>
+        {
+            _cancellationRegistration.Dispose();
+            try { LogLocked(); } catch { /* logging should never throw on a pool thread */ }
             _weakStatusEventManager.RaiseEvent(this, Status, nameof(StatusChanged));
-        });
-        
-        base.OnInitialize(value);
+        }, CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default);
     }
 
     // ReSharper disable once MemberCanBePrivate.Global
     public Task<T?> WaitCompletedAsync() => _tcs.Task;
-    
-    
+
+
     #region Methods
+
+    /// <summary>
+    /// Store a value and, if it completes the logger, transition to RanToCompletion - atomically.
+    /// </summary>
+    /// <returns>true if this call completed the logger</returns>
+    private bool SetValue(T? value, bool forceComplete)
+    {
+        bool changed, completed;
+        Semaphore.Wait();
+        try
+        {
+            // Checked under the lock: once terminal, no further value can be stored
+            if (StatusUnlocked != ValueLoggerStatus.Pending)
+                return false;
+            var oldValue = (T?)AttachedProperties.GetValueOrDefault("QLogBaseValue");
+            AttachedProperties["QLogBaseValue"] = value;
+            changed = !Equals(value, oldValue);
+            completed = forceComplete || IsValueCompletedTest(value);
+            if (completed)
+            {
+                AttachedProperties["QLogBaseValueStatus"] = ValueLoggerStatus.RanToCompletion;
+                _tcs.TrySetResult(value);   // cannot fail: only the caller that claimed the transition gets here
+            }
+            else if (changed)
+            {
+                // The completion is logged by the OnInitialize continuation
+                QLog.WriteToSerilog(this);
+            }
+        }
+        finally
+        {
+            Semaphore.Release();
+        }
+
+        if (changed && !completed)
+            QLog.RaiseLogged(this);
+        if (changed)
+            WeakValueEventManager.RaiseEvent(this, value, nameof(ValueChanged));
+        return completed;
+    }
+
+    /// <summary>
+    /// Claim a terminal (non-RanToCompletion) state under the lock and complete the task to match.
+    /// </summary>
+    private bool TryTerminate(ValueLoggerStatus status, Func<bool> completeTask)
+    {
+        Semaphore.Wait();
+        try
+        {
+            if (StatusUnlocked != ValueLoggerStatus.Pending)
+                return false;
+            AttachedProperties["QLogBaseValueStatus"] = status;
+            return completeTask();
+        }
+        finally
+        {
+            Semaphore.Release();
+        }
+    }
+
     /// <summary>
     /// Try to complete the logger with an arbitrary value
     /// </summary>
     /// <param name="value"></param>
-    /// <returns></returns>
+    /// <returns>true if this call completed the logger</returns>
     // ReSharper disable once MemberCanBeProtected.Global
     public virtual bool TrySetCompleteSuccessfully(T? value)
-    {
-        if (Status != ValueLoggerStatus.Pending)
-            return false;
-        _isCompleteSet = true;
-        Value = value;
-        return _tcs.Task.IsCompletedSuccessfully;
-    }
+        => SetValue(value, forceComplete: true);
 
     /// <summary>
     /// Try to cancel the logger
     /// </summary>
-    /// <returns></returns>
+    /// <returns>true if this call canceled the logger</returns>
     // ReSharper disable once MemberCanBeProtected.Global
     public virtual bool TrySetCancelled()
-        => Status == ValueLoggerStatus.Pending && _tcs.TrySetCanceled();
-    
-    
-        
+        => TryTerminate(ValueLoggerStatus.Cancelled, () => _tcs.TrySetCanceled(_cancellationToken));
+
     /// <summary>
     /// Try to fault the logger
     /// </summary>
     /// <param name="exception"></param>
-    /// <returns></returns>
+    /// <returns>true if this call faulted the logger</returns>
     // ReSharper disable once MemberCanBeProtected.Global
     public virtual bool TrySetFaulted(Exception exception)
-        => Status == ValueLoggerStatus.Pending && _tcs.TrySetException(exception);
-    
+        => TryTerminate(ValueLoggerStatus.Faulted, () => _tcs.TrySetException(exception));
 
     /// <summary>
-    /// An internal test used by derived classes to check if the Value property is at the completed value
+    /// A test used by derived classes to check if the Value property is at the completed value.
+    /// Called while holding Semaphore: overrides must not read Value or Status (SemaphoreSlim is not reentrant).
     /// </summary>
     /// <param name="value"></param>
     /// <returns></returns>
     protected virtual bool IsValueCompletedTest(T? value)
-        => _isCompleteSet;
+        => false;
 
     /// <summary>
     /// Show a dialog (if attached to UI framework)
@@ -180,7 +245,7 @@ public class BaseValueStateLogger<T>(
     /// <returns>Completed Value</returns>
     public async Task<T?> ShowAsync()
     {
-        try { QLog.Log(this); } catch { /* logging should never block the caller */ }
+        try { LogLocked(); } catch { /* logging should never block the caller */ }
         IsVisible = true;
         try
         {
@@ -200,11 +265,11 @@ public class BaseValueStateLogger<T>(
         }
         return Value;
     }
- 
+
     #endregion
-        
+
 }
-    
+
 public enum ValueLoggerStatus
 {
     Pending,

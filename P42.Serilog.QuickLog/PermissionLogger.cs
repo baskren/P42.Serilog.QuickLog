@@ -15,7 +15,7 @@ public class PermissionLogger(
     string callerClass = "",
     [CallerMemberName] string callerMethod = "",
     [CallerLineNumber] int lineNumber = 0)
-    : BaseValueLogger<PermissionState>(LogLevel.Permission,
+    : BaseValueStateLogger<PermissionState>(LogLevel.Permission,
         title,
         messageTemplate,
         messageParameters,

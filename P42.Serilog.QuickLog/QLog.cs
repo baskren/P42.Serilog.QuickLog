@@ -45,8 +45,26 @@ namespace P42.Serilog.QuickLog
         public static void Log(QLogEventArgs args)
         {
             if (args.Level == LogLevel.None) return;
-                args.ToSerilog();
-            
+            args.ToSerilog();
+            RaiseLogged(args);
+        }
+
+        /// <summary>
+        /// Write to Serilog only (no Logged event). Lets callers hold a lock while
+        /// args.AttachedProperties is enumerated, without holding it while subscribers run.
+        /// </summary>
+        internal static void WriteToSerilog(QLogEventArgs args)
+        {
+            if (args.Level == LogLevel.None) return;
+            args.ToSerilog();
+        }
+
+        /// <summary>
+        /// Raise the Logged event only (no Serilog write).
+        /// </summary>
+        internal static void RaiseLogged(QLogEventArgs args)
+        {
+            if (args.Level == LogLevel.None) return;
             if ((args.Level & SilentLevels) == 0)
                 LoggedEventManager.RaiseEvent(args, nameof(Logged));
         }
