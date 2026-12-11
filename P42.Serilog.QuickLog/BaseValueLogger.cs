@@ -135,12 +135,13 @@ namespace P42.Serilog.QuickLog
         /// handler may block on another thread that changes the logger without deadlocking.  The cost: under
         /// contention, an event may be raised on a different thread, after the setter that caused it has returned.
         /// If handlers throw, every queued event is still raised; the first exception is then rethrown.
+        /// Until the constructor has finished, events are only queued: the constructor raises them as it returns.
         /// </remarks>
         protected void DispatchEvents()
         {
             lock (_pendingEvents)
             {
-                if (_dispatchingEvents)
+                if (_dispatchingEvents || _dispatchSuspended)
                     return;
                 _dispatchingEvents = true;
             }
@@ -174,9 +175,11 @@ namespace P42.Serilog.QuickLog
 
         #region Fields
 
-        // Events waiting to be raised, and whether a thread is raising them; both guarded by lock (_pendingEvents)
+        // Events waiting to be raised, whether a thread is raising them, and whether the constructor is still
+        // running (events are held until it finishes); all guarded by lock (_pendingEvents)
         private readonly Queue<Action> _pendingEvents = new();
         private bool _dispatchingEvents;
+        private bool _dispatchSuspended = true;
 
         //private readonly Lock _lock = new Lock();
         // Not disposed: SemaphoreSlim only allocates an OS handle when AvailableWaitHandle is accessed, which never happens here.
@@ -205,6 +208,12 @@ namespace P42.Serilog.QuickLog
                 callerMethod, lineNumber)
         {
             OnInitialize(value);
+
+            // Raised last: this is the first time code outside the constructor can reach the logger (including
+            // events queued by a cancellation callback that ran on another thread while OnInitialize was running).
+            lock (_pendingEvents)
+                _dispatchSuspended = false;
+            DispatchEvents();
         }
 
         protected virtual void OnInitialize(T? value)

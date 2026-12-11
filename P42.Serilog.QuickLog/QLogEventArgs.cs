@@ -104,7 +104,8 @@ namespace P42.Serilog.QuickLog
             Exception = exception;
             Title = title;
             MessageTemplate = messageTemplate;
-            MessageParameters = messageParameters?.AsReadOnly() ?? [];
+            // Copy: AsReadOnly() would only wrap the caller's array, which the caller may still change
+            MessageParameters = messageParameters is null ? [] : [.. messageParameters];
             CallerClass = callerClass;
             CallerMethod = callerMethod;
             CallerLineNumber= lineNumber;
