@@ -22,14 +22,14 @@ namespace P42.Serilog.QuickLog;
 public class BaseValueStateLogger<T>(
     LogLevel level,
     string title,
+    T? value,
     string messageTemplate,
     object?[]? messageParameters = null,
-    T? value = default,
     Dictionary<string, object?>? attachedProperties = null,
     CancellationToken cancellationToken = default,
     string callerClass = "",
     string callerMethod = "",
-    int lineNumber = 0)  : BaseValueLogger<T>(level, title, messageTemplate, messageParameters, value, attachedProperties, callerClass, callerMethod, lineNumber), IDisposable
+    int lineNumber = 0)  : BaseValueLogger<T>(level, title, value, messageTemplate, messageParameters, attachedProperties, callerClass, callerMethod, lineNumber), IDisposable
 {
     #region  Properties
     // ReSharper disable once MemberCanBePrivate.Global

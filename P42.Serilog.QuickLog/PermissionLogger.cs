@@ -17,9 +17,9 @@ public class PermissionLogger(
     [CallerLineNumber] int lineNumber = 0)
     : BaseValueStateLogger<PermissionState>(LogLevel.Permission,
         title,
+        PermissionState.Pending,
         messageTemplate,
         messageParameters,
-        PermissionState.Pending,
         attachedProperties,
         cancellationToken,
         callerClass, callerMethod, lineNumber)

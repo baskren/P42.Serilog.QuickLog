@@ -116,9 +116,9 @@ namespace P42.Serilog.QuickLog
 #pragma warning restore CA1068
             LogLevel level,
             string title,
+            T? value,
             string messageTemplate,
             object?[]? messageParameters = null,
-            T? value = default,
             Dictionary<string, object?>? attachedProperties = null,
             string callerClass = "",
             [CallerMemberName] string callerMethod = "",
@@ -126,9 +126,6 @@ namespace P42.Serilog.QuickLog
             : base(level, null, title, messageTemplate, messageParameters, attachedProperties, callerClass,
                 callerMethod, lineNumber)
         {
-            if (value is null)
-                throw new ArgumentNullException(nameof(value));
-            
             OnInitialize(value);
         }
 
