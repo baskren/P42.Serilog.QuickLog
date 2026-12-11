@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using System.Threading;
-using System.Threading.Tasks;
 using Serilog.Core;
 
 namespace P42.Serilog.QuickLog
@@ -12,20 +11,10 @@ namespace P42.Serilog.QuickLog
 
         #region Properties
 
-        private T? GetStoredValue()
-        {
-            if (_tcs.Task.Status == TaskStatus.RanToCompletion)
-                return _tcs.Task.Result;
-            return (T?)AttachedProperties.GetValueOrDefault("QLogBaseValue");
-        }
-        
-        private ValueLoggerStatus GetStoredStatus()
-        {
-            if (AttachedProperties["QLogBaseValueStatus"] is not ValueLoggerStatus storedStatus)
-                storedStatus = ValueLoggerStatus.Pending;
-            return storedStatus;
-        }
 
+        /// <summary>
+        /// The Value property uses the AttachedProperties["QLogBaseValue"] as its backing store and logs changes
+        /// </summary>
         // ReSharper disable once MemberCanBePrivate.Global
         public virtual T? Value
         {
@@ -33,82 +22,61 @@ namespace P42.Serilog.QuickLog
             {
                 try
                 {
-                    _semaphore.Wait();
-                    return GetStoredValue();
-                }            
+                    Semaphore.Wait();
+                    return (T?)AttachedProperties.GetValueOrDefault("QLogBaseValue");;
+                }
                 finally
                 {
-                    _semaphore.Release();
+                    Semaphore.Release();
                 }
-            }            
+            }
             // ReSharper disable once PropertyCanBeMadeInitOnly.Global
             set
             {
-                ValueLoggerStatus storedStatus = ValueLoggerStatus.Pending;
                 try
                 {
-                    _semaphore.Wait();
-                    var storedValue = GetStoredValue();
+                    Semaphore.Wait();
+                    var storedValue = (T?)AttachedProperties.GetValueOrDefault("QLogBaseValue");;
                     AttachedProperties["QLogBaseValue"] = value;
-                    storedStatus = GetStoredStatus();
-                    if (IsValueCompletedTest(value))
-                        storedStatus = ValueLoggerStatus.Complete;
-                    AttachedProperties["QLogBaseValueStatus"] = Status;
-                    if (!Equals(value,storedValue) || storedStatus != Status)
+                    if (!Equals(value, storedValue))
                         QLog.Log(this);
                 }
                 finally
                 {
-                    _semaphore.Release();
+                    Semaphore.Release();
                 }
-                _weakEventManager.RaiseEvent(this, value, nameof(Value));
-                if (_tcs.Task.Status == TaskStatus.Running && storedStatus == ValueLoggerStatus.Complete)
-                    _tcs.TrySetResult(value);
+
+                WeakValueEventManager.RaiseEvent(this, value, nameof(ValueChanged));
             }
         }
 
-        // ReSharper disable once MemberCanBePrivate.Global
-        public Task<T?> WaitCompletedAsync() => _tcs.Task;
-
-        // ReSharper disable once MemberCanBePrivate.Global
-        // ReSharper disable once MemberCanBeProtected.Global
-        public ValueLoggerStatus Status
-            =>  _tcs.Task.Status switch
-                {
-                    TaskStatus.Faulted => ValueLoggerStatus.Faulted,
-                    TaskStatus.Canceled => ValueLoggerStatus.Cancelled,
-                    TaskStatus.RanToCompletion => ValueLoggerStatus.Complete,
-                    _ => ValueLoggerStatus.Pending
-                };
-        
-        // ReSharper disable once UnusedAutoPropertyAccessor.Global
-        public bool IsVisible { get; set; }
-        
         #endregion
 
 
         #region Events
 
-        private readonly AsyncAwaitBestPractices.WeakEventManager<T?> _weakEventManager = new();
+        protected readonly AsyncAwaitBestPractices.WeakEventManager<T?> WeakValueEventManager = new();
 
         public event EventHandler<T?> ValueChanged
         {
-            add => _weakEventManager.AddEventHandler(value);
-            remove => _weakEventManager.RemoveEventHandler(value);
+            add => WeakValueEventManager.AddEventHandler(value);
+            remove => WeakValueEventManager.RemoveEventHandler(value);
         }
+
         #endregion
-        
+
 
         #region Fields
-        private CancellationToken CancellationToken { get; }
-        private readonly TaskCompletionSource<T?> _tcs;
+
         //private readonly Lock _lock = new Lock();
         // Not disposed: SemaphoreSlim only allocates an OS handle when AvailableWaitHandle is accessed, which never happens here.
-        private readonly SemaphoreSlim _semaphore = new(1, 1);
+        protected readonly SemaphoreSlim Semaphore = new(1, 1);
+
         #endregion
 
-        
+
         #region Constructor
+
         // ReSharper disable once MemberCanBeProtected.Global
 #pragma warning disable CA1068
         [MessageTemplateFormatMethod("messageTemplate")]
@@ -117,88 +85,27 @@ namespace P42.Serilog.QuickLog
             LogLevel level,
             string title,
             string messageTemplate,
-            object?[]?  messageParameters = null,
-            T? startingValue = default,
+            object?[]? messageParameters = null,
+            T? value = default,
             Dictionary<string, object?>? attachedProperties = null,
-            CancellationToken cancellationToken = default,
             string callerClass = "",
             [CallerMemberName] string callerMethod = "",
             [CallerLineNumber] int lineNumber = 0)
-            : base(level, null, title, messageTemplate, messageParameters, attachedProperties, callerClass, callerMethod, lineNumber)
+            : base(level, null, title, messageTemplate, messageParameters, attachedProperties, callerClass,
+                callerMethod, lineNumber)
         {
-            if (startingValue is null) 
-                throw new ArgumentNullException(nameof(startingValue));
+            if (value is null)
+                throw new ArgumentNullException(nameof(value));
             
-            // ReSharper disable once VirtualMemberCallInConstructor
-            AttachedProperties.Add("QLogValue", Value);
-         
-            CancellationToken = cancellationToken;
-            _tcs = new TaskCompletionSource<T?>(CancellationToken);
-
-            // ReSharper disable once VirtualMemberCallInConstructor
-            Value = startingValue;
-            
+            OnInitialize(value);
         }
-        #endregion
 
-        
-        #region Methods
-        // ReSharper disable once MemberCanBeProtected.Global
-        public virtual bool TrySetComplete(T value)
+        protected virtual void OnInitialize(T? value)
         {
-            if (Status != ValueLoggerStatus.Pending)
-                return false;
             Value = value;
-            return _tcs.TrySetResult(value);
-        }
-        
-        // ReSharper disable once MemberCanBeProtected.Global
-        public virtual bool TrySetCancelled()
-            => _tcs.TrySetCanceled(CancellationToken);
-        
-        // ReSharper disable once MemberCanBeProtected.Global
-        public virtual bool TrySetFaulted(Exception exception)
-            => _tcs.TrySetException(exception);
-
-        protected virtual bool IsValueCompletedTest(T? value)
-            => false;
-
-        /// <summary>
-        /// Show a dialog (if attached to UI framework)
-        /// </summary>
-        /// <returns>Completed Value</returns>
-        public async Task<T?> ShowAsync()
-        {
-            try { QLog.Log(this); } catch { /* logging should never block the caller */ }
-            IsVisible = true;
-            try
-            {
-                await WaitCompletedAsync();
-            }
-            catch (OperationCanceledException)
-            {
-
-            }
-            catch (Exception ex)
-            {
-                try { QLog.Error(ex); } catch { /* logging should never block the caller */ }
-            }
-            finally
-            {
-                IsVisible = false;
-            }
-            return Value;
         }
         #endregion
-        
-    }
-    
-    public enum ValueLoggerStatus
-    {
-        Pending,
-        Faulted,
-        Cancelled,
-        Complete,
-    }
 
+
+    }
 }
