@@ -51,7 +51,7 @@ namespace P42.Serilog.QuickLog
         // ReSharper disable once UnusedAutoPropertyAccessor.Global
         // ReSharper disable once PropertyCanBeMadeInitOnly.Global
         // ReSharper disable once MemberCanBeProtected.Global
-        public readonly List<object?> MessageParameters;
+        public readonly IReadOnlyList<object?> MessageParameters;
         
         /// <summary>
         /// Non-message properties (read-only).
@@ -104,11 +104,7 @@ namespace P42.Serilog.QuickLog
             Exception = exception;
             Title = title;
             MessageTemplate = messageTemplate;
-            MessageParameters = new List<object?>(messageParameters ?? []);
-            MessageParameters.Insert(0, Title);
-            MessageParameters.Add(callerClass);
-            MessageParameters.Add(callerMethod);
-            MessageParameters.Add(lineNumber);
+            MessageParameters = messageParameters?.AsReadOnly() ?? [];
             CallerClass = callerClass;
             CallerMethod = callerMethod;
             CallerLineNumber= lineNumber;
