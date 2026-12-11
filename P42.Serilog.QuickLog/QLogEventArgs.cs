@@ -118,13 +118,20 @@ namespace P42.Serilog.QuickLog
             AttachedProperties.TryAdd("CallerLineNumber", lineNumber);
         }
 
-        private LogEvent AsSerilogEvent()
+        /// <summary>
+        /// A sink-less logger, used only to bind message templates for ToString() when Log.Logger is not configured
+        /// (the default SilentLogger's BindMessageTemplate always returns false).
+        /// </summary>
+        private static readonly ILogger TemplateBinder = new LoggerConfiguration().CreateLogger();
+
+        /// <returns>null if <paramref name="binder"/> cannot bind the message template (e.g. Log.Logger not configured)</returns>
+        private LogEvent? AsSerilogEvent(ILogger binder)
         {
             // ReSharper disable once TemplateIsNotCompileTimeConstantProblem
-            if (!Log.BindMessageTemplate(MessageTemplate, [.. MessageParameters], out var parsedTemplate,
+            if (!binder.BindMessageTemplate(MessageTemplate, [.. MessageParameters], out var parsedTemplate,
                     out var boundProperties))
-                throw new Exception("Cannot acquire Serilog Event");
-            
+                return null;
+
             var seriEvent = new LogEvent(
                 DateTimeOffset.Now,
                 Level.ToSerilogLevel(),
@@ -155,8 +162,14 @@ namespace P42.Serilog.QuickLog
                    || type == typeof(Guid);
         }
 
+        /// <summary>
+        /// Write to Serilog's Log.Logger.  Does nothing if Log.Logger is not configured (nowhere to write to).
+        /// </summary>
         public void ToSerilog()
         {
+            if (AsSerilogEvent(Log.Logger) is not { } serilogEvent)
+                return;
+
             ILogger? logger=null;
             foreach (var property in AttachedProperties)
             {
@@ -165,8 +178,6 @@ namespace P42.Serilog.QuickLog
                          Log.ForContext(property.Key, property.Value ?? "null", !isSimpleType);
             }
 
-            var serilogEvent = AsSerilogEvent();
-            
             if (logger==null)
                 Log.Write(serilogEvent);
             else
@@ -182,8 +193,11 @@ namespace P42.Serilog.QuickLog
             if (Formatter == null)
                 return "Cannot acquire Serilog Formatter";
             
+            if ((AsSerilogEvent(Log.Logger) ?? AsSerilogEvent(TemplateBinder)) is not { } serilogEvent)
+                return MessageTemplate;
+
             var textWriter = new StringWriter();
-            Formatter.Format(AsSerilogEvent(), textWriter);
+            Formatter.Format(serilogEvent, textWriter);
             return textWriter.ToString();
         }
         
