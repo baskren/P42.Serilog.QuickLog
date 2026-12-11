@@ -13,7 +13,8 @@ namespace P42.Serilog.QuickLog;
 /// <see cref="BaseValueLogger{T}.Semaphore"/>.  The stored status (AttachedPropertiesStore["QLogBaseValueStatus"]) is the
 /// single source of truth: a transition out of Pending is claimed under the lock, and the TaskCompletionSource is
 /// completed in the same critical section, so the two can never disagree.  Events (ValueChanged, StatusChanged,
-/// QLog.Logged) are raised outside the lock, because SemaphoreSlim is not reentrant.
+/// QLog.Logged) are queued under the lock, in the order of the changes they report, and raised outside it (see
+/// <see cref="BaseValueLogger{T}.DispatchEvents"/>), because SemaphoreSlim is not reentrant.
 /// <para>
 /// Lifetime: a logger created with a cancelable token is referenced by that token until the logger completes.
 /// Dispose a logger that may be abandoned while still Pending, so a long-lived token does not keep it alive.
@@ -132,25 +133,46 @@ public class BaseValueStateLogger<T>(
             AttachedPropertiesStore["QLogBaseValue"] = value;
             AttachedPropertiesStore["QLogBaseValueStatus"] = ValueLoggerStatus.Pending;
             QLog.WriteToSerilog(this);
+            EnqueueEvent(() => QLog.RaiseLogged(this));
         }
         finally
         {
             Semaphore.Release();
         }
-        QLog.RaiseLogged(this);
 
         // Register after the initial state is stored: an already-canceled token invokes the callback synchronously.
         if (_cancellationToken.CanBeCanceled)
             _cancellationRegistration = _cancellationToken.Register(() => TrySetCancelled());
 
         // ContinueWith (not await) so a canceled/faulted task does not throw and skip the final log/event.
+        // Attached after _cancellationRegistration is assigned, so the continuation never reads it half-written.
         _tcs.Task.ContinueWith(t =>
         {
             _ = t.Exception;    // observe a fault, so an un-awaited faulted logger does not raise UnobservedTaskException
             _cancellationRegistration.Dispose();
-            try { LogLocked(); } catch { /* logging should never throw on a pool thread */ }
-            _weakStatusEventManager.RaiseEvent(this, Status, nameof(StatusChanged));
+            try
+            {
+                Semaphore.Wait();
+                try
+                {
+                    QLog.WriteToSerilog(this);
+                    EnqueueEvent(() => QLog.RaiseLogged(this));
+                    var status = StatusUnlocked;
+                    EnqueueEvent(() => _weakStatusEventManager.RaiseEvent(this, status, nameof(StatusChanged)));
+                }
+                finally
+                {
+                    Semaphore.Release();
+                }
+                DispatchEvents();
+            }
+            catch { /* logging and event handlers should never throw on a pool thread */ }
         }, CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default);
+
+        // Raised last: this is the first time code outside the constructor can reach the logger.  A Logged
+        // subscriber may complete, cancel or Dispose it at once, so the token registration must already be stored,
+        // or the completion would dispose an empty registration and the real one would keep the logger alive.
+        DispatchEvents();
     }
 
     // ReSharper disable once MemberCanBePrivate.Global
@@ -192,7 +214,6 @@ public class BaseValueStateLogger<T>(
         // must be free to read Value or Status (SemaphoreSlim is not reentrant).  It decides from `value` alone, so
         // evaluating it outside the lock does not break the atomic store-and-complete below.
         var completed = forceComplete || IsValueCompletedTest(value);
-        bool changed;
         Semaphore.Wait();
         try
         {
@@ -201,16 +222,21 @@ public class BaseValueStateLogger<T>(
                 return false;
             var oldValue = (T?)AttachedPropertiesStore.GetValueOrDefault("QLogBaseValue");
             AttachedPropertiesStore["QLogBaseValue"] = value;
-            changed = !Equals(value, oldValue);
+            var changed = !Equals(value, oldValue);
             if (completed)
             {
                 AttachedPropertiesStore["QLogBaseValueStatus"] = ValueLoggerStatus.RanToCompletion;
+                // Queued before completing the task, so this ValueChanged precedes the continuation's StatusChanged
+                if (changed)
+                    EnqueueEvent(() => WeakValueEventManager.RaiseEvent(this, value, nameof(ValueChanged)));
                 _tcs.TrySetResult(value);   // cannot fail: only the caller that claimed the transition gets here
             }
             else if (changed)
             {
                 // The completion is logged by the OnInitialize continuation
                 QLog.WriteToSerilog(this);
+                EnqueueEvent(() => QLog.RaiseLogged(this));
+                EnqueueEvent(() => WeakValueEventManager.RaiseEvent(this, value, nameof(ValueChanged)));
             }
         }
         finally
@@ -218,10 +244,7 @@ public class BaseValueStateLogger<T>(
             Semaphore.Release();
         }
 
-        if (changed && !completed)
-            QLog.RaiseLogged(this);
-        if (changed)
-            WeakValueEventManager.RaiseEvent(this, value, nameof(ValueChanged));
+        DispatchEvents();
         return completed;
     }
 

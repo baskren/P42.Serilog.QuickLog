@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
+using System.Runtime.ExceptionServices;
 using System.Threading;
 using Serilog.Core;
 
@@ -33,26 +34,24 @@ namespace P42.Serilog.QuickLog
             // ReSharper disable once PropertyCanBeMadeInitOnly.Global
             set
             {
-                bool changed;
                 Semaphore.Wait();
                 try
                 {
                     var storedValue = (T?)AttachedPropertiesStore.GetValueOrDefault("QLogBaseValue");
                     AttachedPropertiesStore["QLogBaseValue"] = value;
-                    changed = !Equals(value, storedValue);
                     // Serilog enumerates AttachedProperties: must happen under the lock
-                    if (changed)
+                    if (!Equals(value, storedValue))
+                    {
                         QLog.WriteToSerilog(this);
+                        EnqueueEvent(() => QLog.RaiseLogged(this));
+                    }
+                    EnqueueEvent(() => WeakValueEventManager.RaiseEvent(this, value, nameof(ValueChanged)));
                 }
                 finally
                 {
                     Semaphore.Release();
                 }
-
-                // Subscribers run outside the lock (SemaphoreSlim is not reentrant: a handler reading Value would deadlock)
-                if (changed)
-                    QLog.RaiseLogged(this);
-                WeakValueEventManager.RaiseEvent(this, value, nameof(ValueChanged));
+                DispatchEvents();
             }
         }
 
@@ -86,12 +85,13 @@ namespace P42.Serilog.QuickLog
             try
             {
                 QLog.WriteToSerilog(this);
+                EnqueueEvent(() => QLog.RaiseLogged(this));
             }
             finally
             {
                 Semaphore.Release();
             }
-            QLog.RaiseLogged(this);
+            DispatchEvents();
         }
 
         #endregion
@@ -115,10 +115,68 @@ namespace P42.Serilog.QuickLog
             remove => WeakValueEventManager.RemoveEventHandler(value);
         }
 
+        /// <summary>
+        /// Queue an event to be raised by <see cref="DispatchEvents"/>.  Call while holding Semaphore, so events are
+        /// queued in the same order as the state changes they report.
+        /// </summary>
+        protected void EnqueueEvent(Action raise)
+        {
+            lock (_pendingEvents)
+                _pendingEvents.Enqueue(raise);
+        }
+
+        /// <summary>
+        /// Raise queued events, in order, without holding any lock.  Call after releasing Semaphore.
+        /// </summary>
+        /// <remarks>
+        /// Only one thread raises a logger's events at a time: if another thread (or a handler further up this
+        /// thread's stack) is already dispatching, this returns at once and that dispatcher raises the new events
+        /// after the ones before them.  So handlers never see events out of order, nor run reentrantly, and a
+        /// handler may block on another thread that changes the logger without deadlocking.  The cost: under
+        /// contention, an event may be raised on a different thread, after the setter that caused it has returned.
+        /// If handlers throw, every queued event is still raised; the first exception is then rethrown.
+        /// </remarks>
+        protected void DispatchEvents()
+        {
+            lock (_pendingEvents)
+            {
+                if (_dispatchingEvents)
+                    return;
+                _dispatchingEvents = true;
+            }
+
+            ExceptionDispatchInfo? firstException = null;
+            while (true)
+            {
+                Action? raise;
+                lock (_pendingEvents)
+                {
+                    if (!_pendingEvents.TryDequeue(out raise))
+                    {
+                        _dispatchingEvents = false;
+                        break;
+                    }
+                }
+                try
+                {
+                    raise();
+                }
+                catch (Exception ex)
+                {
+                    firstException ??= ExceptionDispatchInfo.Capture(ex);
+                }
+            }
+            firstException?.Throw();
+        }
+
         #endregion
 
 
         #region Fields
+
+        // Events waiting to be raised, and whether a thread is raising them; both guarded by lock (_pendingEvents)
+        private readonly Queue<Action> _pendingEvents = new();
+        private bool _dispatchingEvents;
 
         //private readonly Lock _lock = new Lock();
         // Not disposed: SemaphoreSlim only allocates an OS handle when AvailableWaitHandle is accessed, which never happens here.
