@@ -81,6 +81,14 @@ namespace P42.Serilog.QuickLog
 
         protected readonly AsyncAwaitBestPractices.WeakEventManager<T?> WeakValueEventManager = new();
 
+        /// <summary>
+        /// Raised when Value changes.
+        /// </summary>
+        /// <remarks>
+        /// Subscriptions are held weakly.  A lambda that captures variables is kept alive only by its (hidden)
+        /// closure object, so it can be garbage collected and silently stop receiving events.  Subscribe with an
+        /// instance method of an object you keep alive, or keep a reference to the delegate.
+        /// </remarks>
         public event EventHandler<T?> ValueChanged
         {
             add => WeakValueEventManager.AddEventHandler(value);

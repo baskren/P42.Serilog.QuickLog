@@ -31,6 +31,11 @@ namespace P42.Serilog.QuickLog
         /// <summary>
         /// Event called when QLog is created
         /// </summary>
+        /// <remarks>
+        /// Subscriptions are held weakly.  A lambda that captures variables is kept alive only by its (hidden)
+        /// closure object, so it can be garbage collected and silently stop receiving events.  Subscribe with an
+        /// instance method of an object you keep alive, or keep a reference to the delegate.
+        /// </remarks>
         public static event EventHandler<QLogEventArgs> Logged
         {
             add => LoggedEventManager.AddEventHandler(value);

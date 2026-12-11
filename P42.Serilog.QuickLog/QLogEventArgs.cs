@@ -107,7 +107,10 @@ namespace P42.Serilog.QuickLog
             CallerMethod = callerMethod;
             CallerLineNumber= lineNumber;
 
-            AttachedProperties = attachedProperties ?? new Dictionary<string, object?>();
+            // Copy: never write into (or share) the caller's dictionary - loggers add keys to it and lock around it
+            AttachedProperties = attachedProperties is null
+                ? new Dictionary<string, object?>()
+                : new Dictionary<string, object?>(attachedProperties);
             AttachedProperties.TryAdd("QLogLevel", Level.ToString());
             AttachedProperties.TryAdd("QLogTitle", title);
             AttachedProperties.TryAdd("CallerClass", callerClass);

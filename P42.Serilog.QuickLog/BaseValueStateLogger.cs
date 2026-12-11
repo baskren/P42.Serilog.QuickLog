@@ -14,6 +14,10 @@ namespace P42.Serilog.QuickLog;
 /// single source of truth: a transition out of Pending is claimed under the lock, and the TaskCompletionSource is
 /// completed in the same critical section, so the two can never disagree.  Events (ValueChanged, StatusChanged,
 /// QLog.Logged) are raised outside the lock, because SemaphoreSlim is not reentrant.
+/// <para>
+/// Lifetime: a logger created with a cancelable token is referenced by that token until the logger completes.
+/// Dispose a logger that may be abandoned while still Pending, so a long-lived token does not keep it alive.
+/// </para>
 /// </remarks>
 public class BaseValueStateLogger<T>(
     LogLevel level,
@@ -25,7 +29,7 @@ public class BaseValueStateLogger<T>(
     CancellationToken cancellationToken = default,
     string callerClass = "",
     string callerMethod = "",
-    int lineNumber = 0)  : BaseValueLogger<T>(level, title, messageTemplate, messageParameters, value, attachedProperties, callerClass, callerMethod, lineNumber)
+    int lineNumber = 0)  : BaseValueLogger<T>(level, title, messageTemplate, messageParameters, value, attachedProperties, callerClass, callerMethod, lineNumber), IDisposable
 {
     #region  Properties
     // ReSharper disable once MemberCanBePrivate.Global
@@ -85,6 +89,15 @@ public class BaseValueStateLogger<T>(
 
     private readonly AsyncAwaitBestPractices.WeakEventManager<ValueLoggerStatus> _weakStatusEventManager = new();
 
+    /// <summary>
+    /// Raised once, when the logger leaves Pending.  A logger can finish before you subscribe: check Status
+    /// (or await WaitCompletedAsync) after subscribing.
+    /// </summary>
+    /// <remarks>
+    /// Subscriptions are held weakly.  A lambda that captures variables is kept alive only by its (hidden)
+    /// closure object, so it can be garbage collected and silently stop receiving events.  Subscribe with an
+    /// instance method of an object you keep alive, or keep a reference to the delegate.
+    /// </remarks>
     public event EventHandler<ValueLoggerStatus> StatusChanged
     {
         add => _weakStatusEventManager.AddEventHandler(value);
@@ -131,8 +144,9 @@ public class BaseValueStateLogger<T>(
             _cancellationRegistration = _cancellationToken.Register(() => TrySetCancelled());
 
         // ContinueWith (not await) so a canceled/faulted task does not throw and skip the final log/event.
-        _tcs.Task.ContinueWith(_ =>
+        _tcs.Task.ContinueWith(t =>
         {
+            _ = t.Exception;    // observe a fault, so an un-awaited faulted logger does not raise UnobservedTaskException
             _cancellationRegistration.Dispose();
             try { LogLocked(); } catch { /* logging should never throw on a pool thread */ }
             _weakStatusEventManager.RaiseEvent(this, Status, nameof(StatusChanged));
@@ -141,6 +155,29 @@ public class BaseValueStateLogger<T>(
 
     // ReSharper disable once MemberCanBePrivate.Global
     public Task<T?> WaitCompletedAsync() => _tcs.Task;
+
+
+    #region IDisposable
+
+    /// <summary>
+    /// Cancels the logger if it is still Pending, and releases its CancellationToken registration
+    /// (which otherwise keeps the logger alive for the token's lifetime).
+    /// </summary>
+    public void Dispose()
+    {
+        Dispose(true);
+        GC.SuppressFinalize(this);
+    }
+
+    protected virtual void Dispose(bool disposing)
+    {
+        if (!disposing)
+            return;
+        TrySetCancelled();                      // no-op (returns false) if already completed, canceled or faulted
+        _cancellationRegistration.Dispose();    // idempotent; also done by the completion continuation
+    }
+
+    #endregion
 
 
     #region Methods
