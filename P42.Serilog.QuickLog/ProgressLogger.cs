@@ -6,7 +6,7 @@ using System.Threading;
 namespace P42.Serilog.QuickLog;
 
 #pragma warning disable CA1068
-public class ProgressLogger(
+public sealed class ProgressLogger(
 #pragma warning restore CA1068
     string title,
     double startValue,

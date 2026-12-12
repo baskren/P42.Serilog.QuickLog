@@ -32,9 +32,15 @@ namespace P42.Serilog.QuickLog
         /// Event called when QLog is created
         /// </summary>
         /// <remarks>
+        /// For a plain log entry, sender is null and e is the entry.  For a value logger (ProgressLogger,
+        /// PermissionLogger, ...), sender is the live logger and e is a snapshot of its state when this entry was
+        /// logged: the logger may change on another thread while the handler runs, the snapshot never does.  To act
+        /// on the logger (e.g. set a PermissionLogger's Value), use sender: <c>if (sender is PermissionLogger p)</c>.
+        /// <para>
         /// Subscriptions are held weakly.  A lambda that captures variables is kept alive only by its (hidden)
         /// closure object, so it can be garbage collected and silently stop receiving events.  Subscribe with an
         /// instance method of an object you keep alive, or keep a reference to the delegate.
+        /// </para>
         /// </remarks>
         public static event EventHandler<QLogEventArgs> Logged
         {
@@ -47,31 +53,32 @@ namespace P42.Serilog.QuickLog
         /// </summary>
         /// <param name="args">QLogEventArgs</param>
         /// <exception cref="ArgumentException"></exception>
-        public static void Log(QLogEventArgs args)
+        public static QLogEventArgs Log(QLogEventArgs args)
         {
-            if (args.Level == LogLevel.None) return;
-            args.ToSerilog();
-            RaiseLogged(args);
+            args.Log();
+            return args;
         }
 
         /// <summary>
         /// Write to Serilog only (no Logged event), enumerating args' backing store directly.  A value logger calls
         /// this while holding its lock, and raises the Logged event after releasing it.
         /// </summary>
-        internal static void WriteToSerilog(QLogEventArgs args)
+        internal static QLogEventArgs ToSerilog(QLogEventArgs args)
         {
-            if (args.Level == LogLevel.None) return;
-            args.ToSerilogFromStore();
+            args.ToSerilog();
+            return args;
         }
 
         /// <summary>
         /// Raise the Logged event only (no Serilog write).
         /// </summary>
-        internal static void RaiseLogged(QLogEventArgs args)
+        /// <param name="sender">The value logger <paramref name="args"/> is a snapshot of; null for a plain entry</param>
+        /// <param name="args">The entry, or a value logger's snapshot</param>
+        internal static void RaiseLoggedEvent(object? sender, QLogEventArgs args)
         {
             if (args.Level == LogLevel.None) return;
             if ((args.Level & SilentLevels) == 0)
-                LoggedEventManager.RaiseEvent(null, args, nameof(Logged));   // static event: no sender
+                LoggedEventManager.RaiseEvent(sender, args, nameof(Logged));
         }
 
         #region Convenience Methods
@@ -90,7 +97,7 @@ namespace P42.Serilog.QuickLog
         /// <param name="method"></param>
         /// <param name="lineNumber"></param>
         // ReSharper disable once MemberCanBePrivate.Global
-        public static void Verbose(Exception? ex, string title, string message, object?[]? messageParameters = null, Dictionary<string, object?>? attachedProperties = null, string callerClass = "", [CallerMemberName] string method = "", [CallerLineNumber] int lineNumber = 0)
+        public static QLogEventArgs Verbose(Exception? ex, string title, string message, object?[]? messageParameters = null, Dictionary<string, object?>? attachedProperties = null, string callerClass = "", [CallerMemberName] string method = "", [CallerLineNumber] int lineNumber = 0)
             => Log(new QLogEventArgs(LogLevel.Verbose, ex, title, message, messageParameters, attachedProperties, callerClass, method, lineNumber));
 
         /// <summary>
@@ -104,7 +111,7 @@ namespace P42.Serilog.QuickLog
         /// <param name="method"></param>
         /// <param name="lineNumber"></param>
         // ReSharper disable once MemberCanBePrivate.Global
-        public static void Verbose(Exception? ex, string message = "", object?[]? messageParameters = null, Dictionary<string, object?>? attachedProperties = null, string callerClass = "", [CallerMemberName] string method = "", [CallerLineNumber] int lineNumber = 0)
+        public static QLogEventArgs Verbose(Exception? ex, string message = "", object?[]? messageParameters = null, Dictionary<string, object?>? attachedProperties = null, string callerClass = "", [CallerMemberName] string method = "", [CallerLineNumber] int lineNumber = 0)
             => Log(new QLogEventArgs(LogLevel.Verbose, ex, string.Empty, message, messageParameters, attachedProperties, callerClass, method, lineNumber));
 
         /// <summary>
@@ -117,7 +124,7 @@ namespace P42.Serilog.QuickLog
         /// <param name="callerClass"></param>
         /// <param name="method"></param>
         /// <param name="lineNumber"></param>
-        public static void Verbose(string title, string message, object?[]? messageParameters = null, Dictionary<string, object?>? attachedProperties = null, string callerClass = "", [CallerMemberName] string method = "", [CallerLineNumber] int lineNumber = 0)
+        public static QLogEventArgs Verbose(string title, string message, object?[]? messageParameters = null, Dictionary<string, object?>? attachedProperties = null, string callerClass = "", [CallerMemberName] string method = "", [CallerLineNumber] int lineNumber = 0)
             => Verbose(null, title, message, messageParameters, attachedProperties, callerClass, method, lineNumber);
 
         /// <summary>
@@ -129,7 +136,7 @@ namespace P42.Serilog.QuickLog
         /// <param name="callerClass"></param>
         /// <param name="method"></param>
         /// <param name="lineNumber"></param>
-        public static void Verbose(string message, object?[]? messageParameters = null, Dictionary<string, object?>? attachedProperties = null, string callerClass = "", [CallerMemberName] string method = "", [CallerLineNumber] int lineNumber = 0)
+        public static QLogEventArgs Verbose(string message, object?[]? messageParameters = null, Dictionary<string, object?>? attachedProperties = null, string callerClass = "", [CallerMemberName] string method = "", [CallerLineNumber] int lineNumber = 0)
             => Verbose(null, string.Empty, message, messageParameters, attachedProperties, callerClass, method, lineNumber);
         #endregion
         
@@ -147,7 +154,7 @@ namespace P42.Serilog.QuickLog
         /// <param name="method"></param>
         /// <param name="lineNumber"></param>
         // ReSharper disable once MemberCanBePrivate.Global
-        public static void Debug(Exception? ex, string title, string message, object?[]? messageParameters = null, Dictionary<string, object?>? attachedProperties = null, string callerClass = "", [CallerMemberName] string method = "", [CallerLineNumber] int lineNumber = 0)
+        public static QLogEventArgs Debug(Exception? ex, string title, string message, object?[]? messageParameters = null, Dictionary<string, object?>? attachedProperties = null, string callerClass = "", [CallerMemberName] string method = "", [CallerLineNumber] int lineNumber = 0)
             => Log(new QLogEventArgs(LogLevel.Debug, ex, title, message, messageParameters, attachedProperties, callerClass, method, lineNumber));
 
         /// <summary>
@@ -161,7 +168,7 @@ namespace P42.Serilog.QuickLog
         /// <param name="method"></param>
         /// <param name="lineNumber"></param>
         // ReSharper disable once MemberCanBePrivate.Global
-        public static void Debug(Exception? ex, string message = "", object?[]? messageParameters = null, Dictionary<string, object?>? attachedProperties = null, string callerClass = "", [CallerMemberName] string method = "", [CallerLineNumber] int lineNumber = 0)
+        public static QLogEventArgs Debug(Exception? ex, string message = "", object?[]? messageParameters = null, Dictionary<string, object?>? attachedProperties = null, string callerClass = "", [CallerMemberName] string method = "", [CallerLineNumber] int lineNumber = 0)
             => Log(new QLogEventArgs(LogLevel.Debug, ex, string.Empty, message, messageParameters, attachedProperties, callerClass, method, lineNumber));
 
         /// <summary>
@@ -174,7 +181,7 @@ namespace P42.Serilog.QuickLog
         /// <param name="callerClass"></param>
         /// <param name="method"></param>
         /// <param name="lineNumber"></param>
-        public static void Debug(string title, string message, object?[]? messageParameters = null, Dictionary<string, object?>? attachedProperties = null, string callerClass = "", [CallerMemberName] string method = "", [CallerLineNumber] int lineNumber = 0)
+        public static QLogEventArgs Debug(string title, string message, object?[]? messageParameters = null, Dictionary<string, object?>? attachedProperties = null, string callerClass = "", [CallerMemberName] string method = "", [CallerLineNumber] int lineNumber = 0)
             => Debug(null, title, message, messageParameters, attachedProperties, callerClass, method, lineNumber);
 
         /// <summary>
@@ -186,7 +193,7 @@ namespace P42.Serilog.QuickLog
         /// <param name="callerClass"></param>
         /// <param name="method"></param>
         /// <param name="lineNumber"></param>
-        public static void Debug(string message, object?[]? messageParameters = null, Dictionary<string, object?>? attachedProperties = null, string callerClass = "", [CallerMemberName] string method = "", [CallerLineNumber] int lineNumber = 0)
+        public static QLogEventArgs Debug(string message, object?[]? messageParameters = null, Dictionary<string, object?>? attachedProperties = null, string callerClass = "", [CallerMemberName] string method = "", [CallerLineNumber] int lineNumber = 0)
             => Debug(null, string.Empty, message, messageParameters, attachedProperties, callerClass, method, lineNumber);
         #endregion
 
@@ -204,7 +211,7 @@ namespace P42.Serilog.QuickLog
         /// <param name="method"></param>
         /// <param name="lineNumber"></param>
         // ReSharper disable once MemberCanBePrivate.Global
-        public static void Information(Exception? ex, string title, string message, object?[]? messageParameters = null, Dictionary<string, object?>? attachedProperties = null, string callerClass = "", [CallerMemberName] string method = "", [CallerLineNumber] int lineNumber = 0)
+        public static QLogEventArgs Information(Exception? ex, string title, string message, object?[]? messageParameters = null, Dictionary<string, object?>? attachedProperties = null, string callerClass = "", [CallerMemberName] string method = "", [CallerLineNumber] int lineNumber = 0)
             => Log(new QLogEventArgs(LogLevel.Information, ex, title, message, messageParameters, attachedProperties, callerClass, method, lineNumber));
 
         /// <summary>
@@ -218,7 +225,7 @@ namespace P42.Serilog.QuickLog
         /// <param name="method"></param>
         /// <param name="lineNumber"></param>
         // ReSharper disable once MemberCanBePrivate.Global
-        public static void Information(Exception? ex, string message = "", object?[]? messageParameters = null, Dictionary<string, object?>? attachedProperties = null, string callerClass = "", [CallerMemberName] string method = "", [CallerLineNumber] int lineNumber = 0)
+        public static QLogEventArgs Information(Exception? ex, string message = "", object?[]? messageParameters = null, Dictionary<string, object?>? attachedProperties = null, string callerClass = "", [CallerMemberName] string method = "", [CallerLineNumber] int lineNumber = 0)
             => Log(new QLogEventArgs(LogLevel.Information, ex, string.Empty, message, messageParameters, attachedProperties, callerClass, method, lineNumber));
 
         /// <summary>
@@ -231,7 +238,7 @@ namespace P42.Serilog.QuickLog
         /// <param name="callerClass"></param>
         /// <param name="method"></param>
         /// <param name="lineNumber"></param>
-        public static void Information(string title, string message, object?[]? messageParameters = null, Dictionary<string, object?>? attachedProperties = null, string callerClass = "", [CallerMemberName] string method = "", [CallerLineNumber] int lineNumber = 0)
+        public static QLogEventArgs Information(string title, string message, object?[]? messageParameters = null, Dictionary<string, object?>? attachedProperties = null, string callerClass = "", [CallerMemberName] string method = "", [CallerLineNumber] int lineNumber = 0)
             => Information(null, title, message, messageParameters, attachedProperties, callerClass, method, lineNumber);
 
         /// <summary>
@@ -243,7 +250,7 @@ namespace P42.Serilog.QuickLog
         /// <param name="callerClass"></param>
         /// <param name="method"></param>
         /// <param name="lineNumber"></param>
-        public static void Information(string message, object?[]? messageParameters = null, Dictionary<string, object?>? attachedProperties = null, string callerClass = "", [CallerMemberName] string method = "", [CallerLineNumber] int lineNumber = 0)
+        public static QLogEventArgs Information(string message, object?[]? messageParameters = null, Dictionary<string, object?>? attachedProperties = null, string callerClass = "", [CallerMemberName] string method = "", [CallerLineNumber] int lineNumber = 0)
             => Information(null, string.Empty, message, messageParameters, attachedProperties, callerClass, method, lineNumber);
         #endregion
         
@@ -261,7 +268,7 @@ namespace P42.Serilog.QuickLog
         /// <param name="method"></param>
         /// <param name="lineNumber"></param>
         // ReSharper disable once MemberCanBePrivate.Global
-        public static void Warning(Exception? ex, string title, string message, object?[]? messageParameters = null, Dictionary<string, object?>? attachedProperties = null, string callerClass = "", [CallerMemberName] string method = "", [CallerLineNumber] int lineNumber = 0)
+        public static QLogEventArgs Warning(Exception? ex, string title, string message, object?[]? messageParameters = null, Dictionary<string, object?>? attachedProperties = null, string callerClass = "", [CallerMemberName] string method = "", [CallerLineNumber] int lineNumber = 0)
             => Log(new QLogEventArgs(LogLevel.Warning, ex, title, message, messageParameters, attachedProperties, callerClass, method, lineNumber));
 
         /// <summary>
@@ -275,7 +282,7 @@ namespace P42.Serilog.QuickLog
         /// <param name="method"></param>
         /// <param name="lineNumber"></param>
         // ReSharper disable once MemberCanBePrivate.Global
-        public static void Warning(Exception? ex, string message = "", object?[]? messageParameters = null, Dictionary<string, object?>? attachedProperties = null, string callerClass = "", [CallerMemberName] string method = "", [CallerLineNumber] int lineNumber = 0)
+        public static QLogEventArgs Warning(Exception? ex, string message = "", object?[]? messageParameters = null, Dictionary<string, object?>? attachedProperties = null, string callerClass = "", [CallerMemberName] string method = "", [CallerLineNumber] int lineNumber = 0)
             => Log(new QLogEventArgs(LogLevel.Warning, ex, string.Empty, message, messageParameters, attachedProperties, callerClass, method, lineNumber));
 
         /// <summary>
@@ -288,7 +295,7 @@ namespace P42.Serilog.QuickLog
         /// <param name="callerClass"></param>
         /// <param name="method"></param>
         /// <param name="lineNumber"></param>
-        public static void Warning(string title, string message, object?[]? messageParameters = null, Dictionary<string, object?>? attachedProperties = null, string callerClass = "", [CallerMemberName] string method = "", [CallerLineNumber] int lineNumber = 0)
+        public static QLogEventArgs Warning(string title, string message, object?[]? messageParameters = null, Dictionary<string, object?>? attachedProperties = null, string callerClass = "", [CallerMemberName] string method = "", [CallerLineNumber] int lineNumber = 0)
             => Warning(null, title, message, messageParameters, attachedProperties, callerClass, method, lineNumber);
 
         /// <summary>
@@ -300,7 +307,7 @@ namespace P42.Serilog.QuickLog
         /// <param name="callerClass"></param>
         /// <param name="method"></param>
         /// <param name="lineNumber"></param>
-        public static void Warning(string message, object?[]? messageParameters = null, Dictionary<string, object?>? attachedProperties = null, string callerClass = "", [CallerMemberName] string method = "", [CallerLineNumber] int lineNumber = 0)
+        public static QLogEventArgs Warning(string message, object?[]? messageParameters = null, Dictionary<string, object?>? attachedProperties = null, string callerClass = "", [CallerMemberName] string method = "", [CallerLineNumber] int lineNumber = 0)
             => Warning(null, string.Empty, message, messageParameters, attachedProperties, callerClass, method, lineNumber);
         #endregion
         
@@ -318,7 +325,7 @@ namespace P42.Serilog.QuickLog
         /// <param name="method"></param>
         /// <param name="lineNumber"></param>
         // ReSharper disable once MemberCanBePrivate.Global
-        public static void Error(Exception? ex, string title, string message, object?[]? messageParameters = null, Dictionary<string, object?>? attachedProperties = null, string callerClass = "", [CallerMemberName] string method = "", [CallerLineNumber] int lineNumber = 0)
+        public static QLogEventArgs Error(Exception? ex, string title, string message, object?[]? messageParameters = null, Dictionary<string, object?>? attachedProperties = null, string callerClass = "", [CallerMemberName] string method = "", [CallerLineNumber] int lineNumber = 0)
             => Log(new QLogEventArgs(LogLevel.Error, ex, title, message, messageParameters, attachedProperties, callerClass, method, lineNumber));
 
         /// <summary>
@@ -332,7 +339,7 @@ namespace P42.Serilog.QuickLog
         /// <param name="method"></param>
         /// <param name="lineNumber"></param>
         // ReSharper disable once MemberCanBePrivate.Global
-        public static void Error(Exception? ex, string message = "", object?[]? messageParameters = null, Dictionary<string, object?>? attachedProperties = null, string callerClass = "", [CallerMemberName] string method = "", [CallerLineNumber] int lineNumber = 0)
+        public static QLogEventArgs Error(Exception? ex, string message = "", object?[]? messageParameters = null, Dictionary<string, object?>? attachedProperties = null, string callerClass = "", [CallerMemberName] string method = "", [CallerLineNumber] int lineNumber = 0)
             => Log(new QLogEventArgs(LogLevel.Error, ex, string.Empty, message, messageParameters, attachedProperties, callerClass, method, lineNumber));
 
         /// <summary>
@@ -345,7 +352,7 @@ namespace P42.Serilog.QuickLog
         /// <param name="callerClass"></param>
         /// <param name="method"></param>
         /// <param name="lineNumber"></param>
-        public static void Error(string title, string message, object?[]? messageParameters = null, Dictionary<string, object?>? attachedProperties = null, string callerClass = "", [CallerMemberName] string method = "", [CallerLineNumber] int lineNumber = 0)
+        public static QLogEventArgs Error(string title, string message, object?[]? messageParameters = null, Dictionary<string, object?>? attachedProperties = null, string callerClass = "", [CallerMemberName] string method = "", [CallerLineNumber] int lineNumber = 0)
             => Error(null, title, message, messageParameters, attachedProperties, callerClass, method, lineNumber);
 
         /// <summary>
@@ -357,7 +364,7 @@ namespace P42.Serilog.QuickLog
         /// <param name="callerClass"></param>
         /// <param name="method"></param>
         /// <param name="lineNumber"></param>
-        public static void Error(string message, object?[]? messageParameters = null, Dictionary<string, object?>? attachedProperties = null, string callerClass = "", [CallerMemberName] string method = "", [CallerLineNumber] int lineNumber = 0)
+        public static QLogEventArgs Error(string message, object?[]? messageParameters = null, Dictionary<string, object?>? attachedProperties = null, string callerClass = "", [CallerMemberName] string method = "", [CallerLineNumber] int lineNumber = 0)
             => Error(null, string.Empty, message, messageParameters, attachedProperties, callerClass, method, lineNumber);
         #endregion
         
@@ -375,7 +382,7 @@ namespace P42.Serilog.QuickLog
         /// <param name="method"></param>
         /// <param name="lineNumber"></param>
         // ReSharper disable once MemberCanBePrivate.Global
-        public static void Fatal(Exception? ex, string title, string message, object?[]? messageParameters = null, Dictionary<string, object?>? attachedProperties = null, string callerClass = "", [CallerMemberName] string method = "", [CallerLineNumber] int lineNumber = 0)
+        public static QLogEventArgs Fatal(Exception? ex, string title, string message, object?[]? messageParameters = null, Dictionary<string, object?>? attachedProperties = null, string callerClass = "", [CallerMemberName] string method = "", [CallerLineNumber] int lineNumber = 0)
             => Log(new QLogEventArgs(LogLevel.Fatal, ex, title, message, messageParameters, attachedProperties, callerClass, method, lineNumber));
 
         /// <summary>
@@ -389,7 +396,7 @@ namespace P42.Serilog.QuickLog
         /// <param name="method"></param>
         /// <param name="lineNumber"></param>
         // ReSharper disable once MemberCanBePrivate.Global
-        public static void Fatal(Exception? ex, string message = "", object?[]? messageParameters = null, Dictionary<string, object?>? attachedProperties = null, string callerClass = "", [CallerMemberName] string method = "", [CallerLineNumber] int lineNumber = 0)
+        public static QLogEventArgs Fatal(Exception? ex, string message = "", object?[]? messageParameters = null, Dictionary<string, object?>? attachedProperties = null, string callerClass = "", [CallerMemberName] string method = "", [CallerLineNumber] int lineNumber = 0)
             => Log(new QLogEventArgs(LogLevel.Fatal, ex, string.Empty, message, messageParameters, attachedProperties, callerClass, method, lineNumber));
 
         /// <summary>
@@ -402,7 +409,7 @@ namespace P42.Serilog.QuickLog
         /// <param name="callerClass"></param>
         /// <param name="method"></param>
         /// <param name="lineNumber"></param>
-        public static void Fatal(string title, string message, object?[]? messageParameters = null, Dictionary<string, object?>? attachedProperties = null, string callerClass = "", [CallerMemberName] string method = "", [CallerLineNumber] int lineNumber = 0)
+        public static QLogEventArgs Fatal(string title, string message, object?[]? messageParameters = null, Dictionary<string, object?>? attachedProperties = null, string callerClass = "", [CallerMemberName] string method = "", [CallerLineNumber] int lineNumber = 0)
             => Fatal(null, title, message, messageParameters, attachedProperties, callerClass, method, lineNumber);
 
         /// <summary>
@@ -414,7 +421,7 @@ namespace P42.Serilog.QuickLog
         /// <param name="callerClass"></param>
         /// <param name="method"></param>
         /// <param name="lineNumber"></param>
-        public static void Fatal(string message, object?[]? messageParameters = null, Dictionary<string, object?>? attachedProperties = null, string callerClass = "", [CallerMemberName] string method = "", [CallerLineNumber] int lineNumber = 0)
+        public static QLogEventArgs Fatal(string message, object?[]? messageParameters = null, Dictionary<string, object?>? attachedProperties = null, string callerClass = "", [CallerMemberName] string method = "", [CallerLineNumber] int lineNumber = 0)
             => Fatal(null, string.Empty, message, messageParameters, attachedProperties, callerClass, method, lineNumber);
         #endregion
         
@@ -433,7 +440,7 @@ namespace P42.Serilog.QuickLog
         /// <param name="method"></param>
         /// <param name="lineNumber"></param>
         // ReSharper disable once MemberCanBePrivate.Global
-        public static void NotImplemented(Exception? ex, string title, string message, object?[]? messageParameters = null, Dictionary<string, object?>? attachedProperties = null, string callerClass = "", [CallerMemberName] string method = "", [CallerLineNumber] int lineNumber = 0)
+        public static QLogEventArgs NotImplemented(Exception? ex, string title, string message, object?[]? messageParameters = null, Dictionary<string, object?>? attachedProperties = null, string callerClass = "", [CallerMemberName] string method = "", [CallerLineNumber] int lineNumber = 0)
             => Log(new QLogEventArgs(LogLevel.NotImplemented, ex, title, message, messageParameters, attachedProperties, callerClass, method, lineNumber));
 
         /// <summary>
@@ -447,7 +454,7 @@ namespace P42.Serilog.QuickLog
         /// <param name="method"></param>
         /// <param name="lineNumber"></param>
         // ReSharper disable once MemberCanBePrivate.Global
-        public static void NotImplemented(Exception? ex, string message = "", object?[]? messageParameters = null, Dictionary<string, object?>? attachedProperties = null, string callerClass = "", [CallerMemberName] string method = "", [CallerLineNumber] int lineNumber = 0)
+        public static QLogEventArgs NotImplemented(Exception? ex, string message = "", object?[]? messageParameters = null, Dictionary<string, object?>? attachedProperties = null, string callerClass = "", [CallerMemberName] string method = "", [CallerLineNumber] int lineNumber = 0)
             => Log(new QLogEventArgs(LogLevel.NotImplemented, ex, string.Empty, message, messageParameters, attachedProperties, callerClass, method, lineNumber));
 
         /// <summary>
@@ -460,7 +467,7 @@ namespace P42.Serilog.QuickLog
         /// <param name="callerClass"></param>
         /// <param name="method"></param>
         /// <param name="lineNumber"></param>
-        public static void NotImplemented(string title, string message, object?[]? messageParameters = null, Dictionary<string, object?>? attachedProperties = null, string callerClass = "", [CallerMemberName] string method = "", [CallerLineNumber] int lineNumber = 0)
+        public static QLogEventArgs NotImplemented(string title, string message, object?[]? messageParameters = null, Dictionary<string, object?>? attachedProperties = null, string callerClass = "", [CallerMemberName] string method = "", [CallerLineNumber] int lineNumber = 0)
             => NotImplemented(null, title, message, messageParameters, attachedProperties, callerClass, method, lineNumber);
 
         /// <summary>
@@ -472,7 +479,7 @@ namespace P42.Serilog.QuickLog
         /// <param name="callerClass"></param>
         /// <param name="method"></param>
         /// <param name="lineNumber"></param>
-        public static void NotImplemented(string message, object?[]? messageParameters = null, Dictionary<string, object?>? attachedProperties = null, string callerClass = "", [CallerMemberName] string method = "", [CallerLineNumber] int lineNumber = 0)
+        public static QLogEventArgs NotImplemented(string message, object?[]? messageParameters = null, Dictionary<string, object?>? attachedProperties = null, string callerClass = "", [CallerMemberName] string method = "", [CallerLineNumber] int lineNumber = 0)
             => NotImplemented(null, string.Empty, message, messageParameters, attachedProperties, callerClass, method, lineNumber);
         #endregion
         

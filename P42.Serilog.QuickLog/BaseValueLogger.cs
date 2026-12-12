@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
-using System.Threading;
 using Serilog.Core;
 
 namespace P42.Serilog.QuickLog
@@ -39,44 +38,25 @@ namespace P42.Serilog.QuickLog
                 {
                     var storedValue = (T?)AttachedPropertiesStore.GetValueOrDefault("QLogBaseValue");
                     AttachedPropertiesStore["QLogBaseValue"] = value;
-                    // Serilog enumerates AttachedProperties: must happen under the lock
+                    // Serilog enumerates AttachedPropertiesStore: must happen under the lock
                     if (!Equals(value, storedValue))
                     {
-                        QLog.WriteToSerilog(this);
-                        EnqueueEvent(() => QLog.RaiseLogged(this));
+                        QLog.ToSerilog(this);
+                        var snapshot = new QLogEventArgs(this);
+                        EnqueueAction(() => QLog.RaiseLoggedEvent(this, snapshot));
+                        EnqueueAction(() => WeakValueEventManager.RaiseEvent(this, value, nameof(ValueChanged)));
                     }
-                    EnqueueEvent(() => WeakValueEventManager.RaiseEvent(this, value, nameof(ValueChanged)));
                 }
                 finally
                 {
                     Semaphore.Release();
                 }
-                DispatchEvents();
+                DispatchActions();
             }
         }
 
         /// <summary>
-        /// A snapshot of the attached properties, copied under Semaphore: safe to enumerate while another thread
-        /// changes Value or Status.  Do not read while holding Semaphore.
-        /// </summary>
-        public override IReadOnlyDictionary<string, object?> AttachedProperties
-        {
-            get
-            {
-                Semaphore.Wait();
-                try
-                {
-                    return new Dictionary<string, object?>(AttachedPropertiesStore);
-                }
-                finally
-                {
-                    Semaphore.Release();
-                }
-            }
-        }
-
-        /// <summary>
-        /// Log this instance: the Serilog write (which enumerates AttachedProperties) is done under Semaphore,
+        /// Log this instance: the Serilog write (which enumerates AttachedPropertiesStore) is done under Semaphore,
         /// the QLog.Logged event is raised after it is released.  Do not call while holding Semaphore.
         /// </summary>
         protected void LogLocked()
@@ -84,15 +64,23 @@ namespace P42.Serilog.QuickLog
             Semaphore.Wait();
             try
             {
-                QLog.WriteToSerilog(this);
-                EnqueueEvent(() => QLog.RaiseLogged(this));
+                QLog.ToSerilog(this);
+                var snapshot = new QLogEventArgs(this);
+                EnqueueAction(() => QLog.RaiseLoggedEvent(this, snapshot));
             }
             finally
             {
                 Semaphore.Release();
             }
-            DispatchEvents();
+            DispatchActions();
         }
+
+        /// <summary>
+        /// QLog.Log(logger): write under Semaphore, raise Logged with a snapshot.
+        /// </summary>
+        internal override void Log()
+            => LogLocked();
+
 
         #endregion
 
@@ -115,60 +103,7 @@ namespace P42.Serilog.QuickLog
             remove => WeakValueEventManager.RemoveEventHandler(value);
         }
 
-        /// <summary>
-        /// Queue an event to be raised by <see cref="DispatchEvents"/>.  Call while holding Semaphore, so events are
-        /// queued in the same order as the state changes they report.
-        /// </summary>
-        protected void EnqueueEvent(Action raise)
-        {
-            lock (_pendingEvents)
-                _pendingEvents.Enqueue(raise);
-        }
 
-        /// <summary>
-        /// Raise queued events, in order, without holding any lock.  Call after releasing Semaphore.
-        /// </summary>
-        /// <remarks>
-        /// Only one thread raises a logger's events at a time: if another thread (or a handler further up this
-        /// thread's stack) is already dispatching, this returns at once and that dispatcher raises the new events
-        /// after the ones before them.  So handlers never see events out of order, nor run reentrantly, and a
-        /// handler may block on another thread that changes the logger without deadlocking.  The cost: under
-        /// contention, an event may be raised on a different thread, after the setter that caused it has returned.
-        /// If handlers throw, every queued event is still raised; the first exception is then rethrown.
-        /// Until the constructor has finished, events are only queued: the constructor raises them as it returns.
-        /// </remarks>
-        protected void DispatchEvents()
-        {
-            lock (_pendingEvents)
-            {
-                if (_dispatchingEvents || _dispatchSuspended)
-                    return;
-                _dispatchingEvents = true;
-            }
-
-            ExceptionDispatchInfo? firstException = null;
-            while (true)
-            {
-                Action? raise;
-                lock (_pendingEvents)
-                {
-                    if (!_pendingEvents.TryDequeue(out raise))
-                    {
-                        _dispatchingEvents = false;
-                        break;
-                    }
-                }
-                try
-                {
-                    raise();
-                }
-                catch (Exception ex)
-                {
-                    firstException ??= ExceptionDispatchInfo.Capture(ex);
-                }
-            }
-            firstException?.Throw();
-        }
 
         #endregion
 
@@ -177,13 +112,10 @@ namespace P42.Serilog.QuickLog
 
         // Events waiting to be raised, whether a thread is raising them, and whether the constructor is still
         // running (events are held until it finishes); all guarded by lock (_pendingEvents)
-        private readonly Queue<Action> _pendingEvents = new();
-        private bool _dispatchingEvents;
+        private readonly Queue<Action> _pendingActions = new();
+        private bool _dispatchingActions;
         private bool _dispatchSuspended = true;
 
-        //private readonly Lock _lock = new Lock();
-        // Not disposed: SemaphoreSlim only allocates an OS handle when AvailableWaitHandle is accessed, which never happens here.
-        protected readonly SemaphoreSlim Semaphore = new(1, 1);
 
         #endregion
 
@@ -211,9 +143,10 @@ namespace P42.Serilog.QuickLog
 
             // Raised last: this is the first time code outside the constructor can reach the logger (including
             // events queued by a cancellation callback that ran on another thread while OnInitialize was running).
-            lock (_pendingEvents)
+            lock (_pendingActions)
                 _dispatchSuspended = false;
-            DispatchEvents();
+            
+            DispatchActions();
         }
 
         protected virtual void OnInitialize(T? value)
@@ -222,6 +155,60 @@ namespace P42.Serilog.QuickLog
         }
         #endregion
 
+        /// <summary>
+        /// Queue an event to be raised by <see cref="DispatchActions"/>.  Call while holding Semaphore, so events are
+        /// queued in the same order as the state changes they report.
+        /// </summary>
+        protected void EnqueueAction(Action raise)
+        {
+            lock (_pendingActions)
+                _pendingActions.Enqueue(raise);
+        }
+
+        /// <summary>
+        /// Raise queued events, in order, without holding any lock.  Call after releasing Semaphore.
+        /// </summary>
+        /// <remarks>
+        /// Only one thread raises a logger's events at a time: if another thread (or a handler further up this
+        /// thread's stack) is already dispatching, this returns at once and that dispatcher raises the new events
+        /// after the ones before them.  So handlers never see events out of order, nor run reentrantly, and a
+        /// handler may block on another thread that changes the logger without deadlocking.  The cost: under
+        /// contention, an event may be raised on a different thread, after the setter that caused it has returned.
+        /// If handlers throw, every queued event is still raised; the first exception is then rethrown.
+        /// Until the constructor has finished, events are only queued: the constructor raises them as it returns.
+        /// </remarks>
+        protected void DispatchActions()
+        {
+            lock (_pendingActions)
+            {
+                if (_dispatchingActions || _dispatchSuspended)
+                    return;
+                _dispatchingActions = true;
+            }
+
+            ExceptionDispatchInfo? firstException = null;
+            while (true)
+            {
+                Action? raise;
+                lock (_pendingActions)
+                {
+                    if (!_pendingActions.TryDequeue(out raise))
+                    {
+                        _dispatchingActions = false;
+                        break;
+                    }
+                }
+                try
+                {
+                    raise();
+                }
+                catch (Exception ex)
+                {
+                    firstException ??= ExceptionDispatchInfo.Capture(ex);
+                }
+            }
+            firstException?.Throw();
+        }
 
     }
 }

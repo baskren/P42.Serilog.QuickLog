@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -9,13 +10,13 @@ namespace P42.Serilog.QuickLog;
 /// A BaseValueLogger with a terminal state (completed, canceled or faulted).
 /// </summary>
 /// <remarks>
-/// Thread safety: every read or write of AttachedProperties, and every state transition, happens under
+/// Thread safety: every read or write of AttachedPropertiesStore, and every state transition, happens under
 /// <see cref="BaseValueLogger{T}.Semaphore"/>.  The stored status (AttachedPropertiesStore["QLogBaseValueStatus"]) is the
 /// single source of truth: a transition out of Pending is claimed under the lock, and in the same critical section
 /// the final state is written to Serilog, its events are queued and the TaskCompletionSource is completed, so the two
 /// can never disagree, and the final log entry is written before anything awaiting the logger resumes.  Events
 /// (ValueChanged, StatusChanged, QLog.Logged) are queued under the lock, in the order of the changes they report, and
-/// raised outside it (see <see cref="BaseValueLogger{T}.DispatchEvents"/>), because SemaphoreSlim is not reentrant.
+/// raised outside it (see <see cref="BaseValueLogger{T}.DispatchActions"/>), because SemaphoreSlim is not reentrant.
 /// The completing thread raises them right after it releases the lock, but code awaiting the logger runs on the
 /// thread pool and is not ordered with them: subscribe to StatusChanged to act after it is raised.
 /// <para>
@@ -32,8 +33,9 @@ public class BaseValueStateLogger<T>(
     Dictionary<string, object?>? attachedProperties = null,
     CancellationToken cancellationToken = default,
     string callerClass = "",
-    string callerMethod = "",
-    int lineNumber = 0)  : BaseValueLogger<T>(level, title, value, messageTemplate, messageParameters, attachedProperties, callerClass, callerMethod, lineNumber), IDisposable
+    [CallerMemberName] string callerMethod = "",
+    [CallerLineNumber] int lineNumber = 0)  
+    : BaseValueLogger<T>(level, title, value, messageTemplate, messageParameters, attachedProperties, callerClass, callerMethod, lineNumber), IDisposable
 {
     #region  Properties
     // ReSharper disable once MemberCanBePrivate.Global
@@ -130,13 +132,15 @@ public class BaseValueStateLogger<T>(
     /// </summary>
     protected override void OnInitialize(T? value)
     {
+        // ReSharper disable once MethodSupportsCancellation
         Semaphore.Wait();
         try
         {
             AttachedPropertiesStore["QLogBaseValue"] = value;
             AttachedPropertiesStore["QLogBaseValueStatus"] = ValueLoggerStatus.Pending;
-            QLog.WriteToSerilog(this);
-            EnqueueEvent(() => QLog.RaiseLogged(this));
+            QLog.ToSerilog(this);
+            var snapshot = new QLogEventArgs(this);
+            EnqueueAction(() => QLog.RaiseLoggedEvent(this, snapshot));
         }
         finally
         {
@@ -158,7 +162,7 @@ public class BaseValueStateLogger<T>(
         _tcs.Task.ContinueWith(t =>
         {
             _ = t.Exception;    // observe a fault, so an un-awaited faulted logger does not raise UnobservedTaskException
-            _cancellationRegistration.Dispose();
+            _cancellationRegistration.Unregister();
         }, CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default);
     }
 
@@ -187,7 +191,7 @@ public class BaseValueStateLogger<T>(
             TrySetCancelled();                  // no-op (returns false) if already completed, canceled or faulted
         }
         catch { /* event handler exceptions must not escape Dispose */ }
-        _cancellationRegistration.Dispose();    // idempotent; also done by the completion continuation
+        _cancellationRegistration.Unregister();    // idempotent; also done by the completion continuation
     }
 
     #endregion
@@ -207,6 +211,7 @@ public class BaseValueStateLogger<T>(
         var completed = forceComplete || IsValueCompletedTest(value);
         try
         {
+            // ReSharper disable once MethodSupportsCancellation
             Semaphore.Wait();
             try
             {
@@ -214,23 +219,26 @@ public class BaseValueStateLogger<T>(
                 if (StatusUnlocked != ValueLoggerStatus.Pending)
                     return false;
                 var oldValue = (T?)AttachedPropertiesStore.GetValueOrDefault("QLogBaseValue");
-                AttachedPropertiesStore["QLogBaseValue"] = value;
                 var changed = !Equals(value, oldValue);
+                AttachedPropertiesStore["QLogBaseValue"] = value;
                 if (completed)
                 {
                     AttachedPropertiesStore["QLogBaseValueStatus"] = ValueLoggerStatus.RanToCompletion;
-                    // Queued before the completion's Logged and StatusChanged
+                    QLog.ToSerilog(this);
+                    var snapshot = new QLogEventArgs(this);
+                    EnqueueAction(() => QLog.RaiseLoggedEvent(this, snapshot));
                     if (changed)
-                        EnqueueEvent(() => WeakValueEventManager.RaiseEvent(this, value, nameof(ValueChanged)));
-                    // Cannot fail: only the caller that claimed the transition gets here
-                    CompleteUnlocked(ValueLoggerStatus.RanToCompletion, () => _tcs.TrySetResult(value));
+                        EnqueueAction(() => WeakValueEventManager.RaiseEvent(this, value, nameof(ValueChanged)));
+                    EnqueueAction(() => _weakStatusEventManager.RaiseEvent(this, ValueLoggerStatus.RanToCompletion, nameof(StatusChanged)));
+                    _tcs.TrySetResult(value);
+
                 }
                 else if (changed)
                 {
-                    // Queued before the Serilog write, so a write that throws does not lose them
-                    EnqueueEvent(() => QLog.RaiseLogged(this));
-                    EnqueueEvent(() => WeakValueEventManager.RaiseEvent(this, value, nameof(ValueChanged)));
-                    QLog.WriteToSerilog(this);
+                    QLog.ToSerilog(this);
+                    var snapshot = new QLogEventArgs(this);
+                    EnqueueAction(() => QLog.RaiseLoggedEvent(this, snapshot));
+                    EnqueueAction(() => WeakValueEventManager.RaiseEvent(this, value, nameof(ValueChanged)));
                 }
             }
             finally
@@ -240,8 +248,8 @@ public class BaseValueStateLogger<T>(
         }
         finally
         {
-            // Even if the Serilog write threw: queued events must not be left waiting for the next change
-            DispatchEvents();
+            // Always dispatch, so queued events are never left waiting for the next change
+            DispatchActions();
         }
         return completed;
     }
@@ -253,6 +261,7 @@ public class BaseValueStateLogger<T>(
     {
         try
         {
+            // ReSharper disable once MethodSupportsCancellation
             Semaphore.Wait();
             try
             {
@@ -269,7 +278,7 @@ public class BaseValueStateLogger<T>(
         }
         finally
         {
-            DispatchEvents();
+            DispatchActions();
         }
     }
 
@@ -282,9 +291,10 @@ public class BaseValueStateLogger<T>(
     {
         try
         {
-            EnqueueEvent(() => QLog.RaiseLogged(this));
-            EnqueueEvent(() => _weakStatusEventManager.RaiseEvent(this, status, nameof(StatusChanged)));
-            QLog.WriteToSerilog(this);
+            var snapshot = new QLogEventArgs(this);
+            QLog.ToSerilog(this);
+            EnqueueAction(() => QLog.RaiseLoggedEvent(this, snapshot));
+            EnqueueAction(() => _weakStatusEventManager.RaiseEvent(this, status, nameof(StatusChanged)));
         }
         finally
         {
@@ -339,8 +349,30 @@ public class BaseValueStateLogger<T>(
     /// <returns>Completed Value</returns>
     public async Task<T?> ShowAsync()
     {
-        try { LogLocked(); } catch { /* logging should never block the caller */ }
-        IsVisible = true;
+        // ReSharper disable once MethodSupportsCancellation
+        await Semaphore.WaitAsync();
+        if (IsVisible)
+        {
+            Semaphore.Release();
+            try
+            {
+                await WaitCompletedAsync();
+            }
+            catch (OperationCanceledException)
+            {
+
+            }
+            catch (Exception)
+            {
+                // Already logged by the caller that showed the dialog
+            }
+            return Value;
+        }
+
+        AttachedPropertiesStore["QLogIsVisible"] = IsVisible = true;
+        QLog.ToSerilog(this);
+        Semaphore.Release();
+        
         try
         {
             await WaitCompletedAsync();
@@ -355,7 +387,11 @@ public class BaseValueStateLogger<T>(
         }
         finally
         {
-            IsVisible = false;
+            // ReSharper disable once MethodSupportsCancellation
+            await Semaphore.WaitAsync();
+            AttachedPropertiesStore["QLogIsVisible"] = IsVisible = false;
+            QLog.ToSerilog(this);
+            Semaphore.Release();
         }
         return Value;
     }

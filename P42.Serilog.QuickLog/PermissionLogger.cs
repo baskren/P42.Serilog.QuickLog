@@ -6,7 +6,7 @@ namespace P42.Serilog.QuickLog;
 
 
 #pragma warning disable CA1068
-public class PermissionLogger(
+public sealed class PermissionLogger(
     string title,
     string messageTemplate,
     object?[]? messageParameters = null,
