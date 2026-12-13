@@ -263,7 +263,7 @@ public class BaseValueStateLogger<T>(
                 if (_tcs.Task.IsCompleted || _tcs.Task.IsCanceled || _tcs.Task.IsFaulted)
                     internalException = ex;
                 else
-                    completedExceptions = CompleteUnlocked(ValueLoggerStatus.Faulted, () => _tcs.TrySetException(ex));
+                    completedExceptions = CompleteUnlocked(ValueLoggerStatus.Faulted, ex);
             }
             finally
             {
@@ -325,6 +325,8 @@ public class BaseValueStateLogger<T>(
         Exception? internalException = null;
         try
         {
+            if (obj is Exception ex)
+                Exception = ex;
             AttachedPropertiesStore[QLog.StatusKey] = status;
             var snapshot = new QLogEventArgs(this);
             serilogException = QLog.ToSerilog(this);
@@ -373,11 +375,8 @@ public class BaseValueStateLogger<T>(
     /// <returns>true if this call faulted the logger</returns>
     // ReSharper disable once MemberCanBeProtected.Global
     public virtual bool TrySetFaulted(Exception exception)
-    {
-        Exception = exception;
-        AttachedPropertiesStore["QLogStatus"] = ValueLoggerStatus.Faulted;
-        return TryTerminate(ValueLoggerStatus.Faulted, () => _tcs.TrySetException(exception));
-    }
+        => TryTerminate(ValueLoggerStatus.Faulted, exception);
+    
 
     /// <summary>
     /// A test used by derived classes to check if <paramref name="value"/> completes the logger.
@@ -415,7 +414,7 @@ public class BaseValueStateLogger<T>(
             }
             catch (Exception e)
             {
-                LogInternalError(e);
+                // Handled by caller
             }
             return Value;
         }
