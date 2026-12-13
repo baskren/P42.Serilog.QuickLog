@@ -55,7 +55,7 @@ namespace P42.Serilog.QuickLog
                         serilogException = QLog.ToSerilog(this);
                         var snapshot = new QLogEventArgs(this);
                         EnqueueAction(() => QLog.RaiseLoggedEvent(this, snapshot));
-                        EnqueueAction(() => WeakValueEventManager.RaiseEvent(this, value, nameof(ValueChanged)));
+                        EnqueueAction(() => WeakValueEventManager.Raise(this, value));
                     }
                 }
                 catch (OperationCanceledException)
@@ -121,7 +121,7 @@ namespace P42.Serilog.QuickLog
 
         #region Events
 
-        protected readonly AsyncAwaitBestPractices.WeakEventManager<T?> WeakValueEventManager = new();
+        private protected readonly WeakEvent<T?> WeakValueEventManager = new();
 
         /// <summary>
         /// Raised when Value changes.
@@ -133,8 +133,8 @@ namespace P42.Serilog.QuickLog
         /// </remarks>
         public event EventHandler<T?> ValueChanged
         {
-            add => WeakValueEventManager.AddEventHandler(value);
-            remove => WeakValueEventManager.RemoveEventHandler(value);
+            add => WeakValueEventManager.Add(value);
+            remove => WeakValueEventManager.Remove(value);
         }
 
 

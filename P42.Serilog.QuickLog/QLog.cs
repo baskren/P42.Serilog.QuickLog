@@ -31,7 +31,7 @@ namespace P42.Serilog.QuickLog
         public const string IsVisibleKey = "QLogIsVisible";
 
         
-        private static readonly AsyncAwaitBestPractices.WeakEventManager<QLogEventArgs> LoggedEventManager = new();
+        private static readonly WeakEvent<QLogEventArgs> LoggedEventManager = new();
         /// <summary>
         /// Event called when QLog is created
         /// </summary>
@@ -48,8 +48,8 @@ namespace P42.Serilog.QuickLog
         /// </remarks>
         public static event EventHandler<QLogEventArgs> Logged
         {
-            add => LoggedEventManager.AddEventHandler(value);
-            remove => LoggedEventManager.RemoveEventHandler(value);
+            add => LoggedEventManager.Add(value);
+            remove => LoggedEventManager.Remove(value);
         }
 
         /// <summary>
@@ -81,7 +81,7 @@ namespace P42.Serilog.QuickLog
         {
             if (args.Level == LogLevel.None) return;
             if ((args.Level & SilentLevels) == 0)
-                LoggedEventManager.RaiseEvent(sender, args, nameof(Logged));
+                LoggedEventManager.Raise(sender, args);
         }
 
         #region Convenience Methods

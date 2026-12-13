@@ -93,7 +93,7 @@ public class BaseValueStateLogger<T>(
 
     #region Events
 
-    private readonly AsyncAwaitBestPractices.WeakEventManager<ValueLoggerStatus> _weakStatusEventManager = new();
+    private readonly WeakEvent<ValueLoggerStatus> _weakStatusEventManager = new();
 
     /// <summary>
     /// Raised once, when the logger leaves Pending.  A logger can finish before you subscribe: check Status
@@ -106,8 +106,8 @@ public class BaseValueStateLogger<T>(
     /// </remarks>
     public event EventHandler<ValueLoggerStatus> StatusChanged
     {
-        add => _weakStatusEventManager.AddEventHandler(value);
-        remove => _weakStatusEventManager.RemoveEventHandler(value);
+        add => _weakStatusEventManager.Add(value);
+        remove => _weakStatusEventManager.Remove(value);
     }
 
     #endregion
@@ -242,8 +242,8 @@ public class BaseValueStateLogger<T>(
                     var snapshot = new QLogEventArgs(this);
                     EnqueueAction(() => QLog.RaiseLoggedEvent(this, snapshot));
                     if (changed)
-                        EnqueueAction(() => WeakValueEventManager.RaiseEvent(this, value, nameof(ValueChanged)));
-                    EnqueueAction(() => _weakStatusEventManager.RaiseEvent(this, ValueLoggerStatus.RanToCompletion, nameof(StatusChanged)));
+                        EnqueueAction(() => WeakValueEventManager.Raise(this, value));
+                    EnqueueAction(() => _weakStatusEventManager.Raise(this, ValueLoggerStatus.RanToCompletion));
                     _tcs.TrySetResult(value);
 
                 }
@@ -252,7 +252,7 @@ public class BaseValueStateLogger<T>(
                     serilogException = QLog.ToSerilog(this);
                     var snapshot = new QLogEventArgs(this);
                     EnqueueAction(() => QLog.RaiseLoggedEvent(this, snapshot));
-                    EnqueueAction(() => WeakValueEventManager.RaiseEvent(this, value, nameof(ValueChanged)));
+                    EnqueueAction(() => WeakValueEventManager.Raise(this, value));
                 }
             }
             catch (OperationCanceledException)
@@ -337,7 +337,7 @@ public class BaseValueStateLogger<T>(
             var snapshot = new QLogEventArgs(this);
             serilogException = QLog.ToSerilog(this);
             EnqueueAction(() => QLog.RaiseLoggedEvent(this, snapshot));
-            EnqueueAction(() => _weakStatusEventManager.RaiseEvent(this, status, nameof(StatusChanged)));
+            EnqueueAction(() => _weakStatusEventManager.Raise(this, status));
             // RunContinuationsAsynchronously: awaiters are queued to the pool, never run inline under the lock
         }
         catch (OperationCanceledException)
