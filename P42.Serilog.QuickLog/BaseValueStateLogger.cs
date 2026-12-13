@@ -402,64 +402,69 @@ public class BaseValueStateLogger<T>(
     /// Show a dialog (if attached to UI framework)
     /// </summary>
     /// <returns>Completed Value</returns>
+    /// <remarks>
+    /// Every await uses ConfigureAwait(false): nothing here needs the caller's context, and it keeps a caller that
+    /// blocks on the result (e.g. <c>ShowAsync().Wait()</c> on a UI thread) from deadlocking.
+    /// </remarks>
     public async Task<T?> ShowAsync()
     {
-        Exception? internalException = null;
+        Exception? serilogException = null;
+        bool isPending;
+        bool madeVisible;   // true: this call showed the logger, so it must hide it again
         // ReSharper disable once MethodSupportsCancellation
-        await Semaphore.WaitAsync();
-
-        if (StatusUnlocked != ValueLoggerStatus.Pending)
-        {
-            Semaphore.Release();
-            return Value;
-        }
-
-        if (IsVisible)
-        {
-            Semaphore.Release();
-            try
-            {
-                await WaitCompletedAsync();
-            }
-            catch (OperationCanceledException)
-            {
-
-            }
-            catch (Exception)
-            {
-                // Handled by caller
-            }
-            return Value;
-        }
-
-        
-        AttachedPropertiesStore[QLog.IsVisibleKey] = IsVisible = true;
-        var serilogException = QLog.ToSerilog(this);
-        Semaphore.Release();
-        LogInternalError(serilogException);
-        
+        await Semaphore.WaitAsync().ConfigureAwait(false);
         try
         {
-            await WaitCompletedAsync();
+            isPending = StatusUnlocked == ValueLoggerStatus.Pending;
+            madeVisible = isPending && !IsVisible;
+            if (madeVisible)
+            {
+                AttachedPropertiesStore[QLog.IsVisibleKey] = IsVisible = true;
+                serilogException = QLog.ToSerilog(this);
+            }
+        }
+        finally
+        {
+            Semaphore.Release();
+        }
+        LogInternalError(serilogException);
+
+        if (!isPending)
+            return Value;
+
+        Exception? internalException = null;
+        try
+        {
+            await WaitCompletedAsync().ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
-
         }
         catch (Exception ex)
         {
-            if (Exception != ex)
+            // A fault is reported by Status and Exception: only log an exception that is not the logger's own
+            if (madeVisible && Exception != ex)
                 internalException = ex;
         }
         finally
         {
-            // ReSharper disable once MethodSupportsCancellation
-            await Semaphore.WaitAsync();
-            AttachedPropertiesStore[QLog.IsVisibleKey] = IsVisible = false;
-            serilogException = QLog.ToSerilog(this);
-            Semaphore.Release();
-            LogInternalError(serilogException);
             LogInternalError(internalException);
+            if (madeVisible)
+            {
+                serilogException = null;
+                // ReSharper disable once MethodSupportsCancellation
+                await Semaphore.WaitAsync().ConfigureAwait(false);
+                try
+                {
+                    AttachedPropertiesStore[QLog.IsVisibleKey] = IsVisible = false;
+                    serilogException = QLog.ToSerilog(this);
+                }
+                finally
+                {
+                    Semaphore.Release();
+                }
+                LogInternalError(serilogException);
+            }
         }
         return Value;
     }
