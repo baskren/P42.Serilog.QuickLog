@@ -288,6 +288,9 @@ public class BaseValueStateLogger<T>(
     /// </summary>
     private bool TryTerminate(ValueLoggerStatus status, object obj)
     {
+        if (obj is not System.Exception && obj is not CancellationToken)
+            return false;
+        
         try
         {
             (Exception? serilogException, Exception? internalException)? completedExceptions = null;
@@ -321,6 +324,9 @@ public class BaseValueStateLogger<T>(
     /// <returns>An exception caught while completing: the caller logs it after releasing Semaphore</returns>
     private (Exception? serilogException, Exception? internalException) CompleteUnlocked(ValueLoggerStatus status, object obj)
     {
+        if (obj is not System.Exception && obj is not CancellationToken)
+            QLog.InternalError(new ArgumentException("obj should be an Exception or CancellationToken"));
+
         Exception? serilogException = null;
         Exception? internalException = null;
         try
@@ -401,6 +407,13 @@ public class BaseValueStateLogger<T>(
         Exception? internalException = null;
         // ReSharper disable once MethodSupportsCancellation
         await Semaphore.WaitAsync();
+
+        if (StatusUnlocked != ValueLoggerStatus.Pending)
+        {
+            Semaphore.Release();
+            return Value;
+        }
+
         if (IsVisible)
         {
             Semaphore.Release();
@@ -412,7 +425,7 @@ public class BaseValueStateLogger<T>(
             {
 
             }
-            catch (Exception e)
+            catch (Exception)
             {
                 // Handled by caller
             }
@@ -435,7 +448,8 @@ public class BaseValueStateLogger<T>(
         }
         catch (Exception ex)
         {
-            internalException = ex;
+            if (Exception != ex)
+                internalException = ex;
         }
         finally
         {
