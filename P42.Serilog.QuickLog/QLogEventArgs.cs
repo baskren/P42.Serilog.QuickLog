@@ -259,9 +259,9 @@ public class QLogEventArgs : EventArgs
             }
 
             if (logger == null)
-                global::Serilog.Log.Write(serilogEvent);
+                EnqueueAction(() => global::Serilog.Log.Write(serilogEvent));
             else
-                logger.Write(serilogEvent);
+                EnqueueAction(() => logger.Write(serilogEvent));
             return null;
         }
         catch (Exception ex)
