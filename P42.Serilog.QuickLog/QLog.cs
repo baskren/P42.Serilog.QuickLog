@@ -41,6 +41,14 @@ namespace P42.Serilog.QuickLog
         /// logged: the logger may change on another thread while the handler runs, the snapshot never does.  To act
         /// on the logger (e.g. set a PermissionLogger's Value), use sender: <c>if (sender is PermissionLogger p)</c>.
         /// <para>
+        /// Handlers run synchronously, on the thread that logged: not marshaled to any SynchronizationContext, so a UI
+        /// handler must dispatch to the UI thread itself.  A handler that blocks, blocks the logging call (e.g.
+        /// QLog.Error, or a value logger's constructor or setter).  A value logger's entries are raised like its other
+        /// events: by another thread already raising them, if there is one, and inside
+        /// <c>CancellationTokenSource.Cancel()</c> when its token is canceled.  Entries from different loggers or
+        /// threads can be raised at the same time: handlers must be thread-safe.
+        /// </para>
+        /// <para>
         /// Subscriptions are held weakly.  A lambda that captures variables is kept alive only by its (hidden)
         /// closure object, so it can be garbage collected and silently stop receiving events.  Subscribe with an
         /// instance method of an object you keep alive, or keep a reference to the delegate.

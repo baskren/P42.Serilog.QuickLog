@@ -127,9 +127,18 @@ namespace P42.Serilog.QuickLog
         /// Raised when Value changes.
         /// </summary>
         /// <remarks>
+        /// <para>
+        /// Handlers run synchronously, on whichever thread made the change: not marshaled to any SynchronizationContext,
+        /// so a UI handler must dispatch to the UI thread itself.  If another thread is already raising this logger's
+        /// events, that thread raises this one too, after the setter has returned.  When the logger's CancellationToken
+        /// is canceled, its events run inside <c>CancellationTokenSource.Cancel()</c>, on the canceling thread.  A
+        /// handler that blocks, blocks the code that made the change.
+        /// </para>
+        /// <para>
         /// Subscriptions are held weakly.  A lambda that captures variables is kept alive only by its (hidden)
         /// closure object, so it can be garbage collected and silently stop receiving events.  Subscribe with an
         /// instance method of an object you keep alive, or keep a reference to the delegate.
+        /// </para>
         /// </remarks>
         public event EventHandler<T?> ValueChanged
         {

@@ -100,9 +100,18 @@ public class BaseValueStateLogger<T>(
     /// (or await WaitCompletedAsync) after subscribing.
     /// </summary>
     /// <remarks>
+    /// <para>
+    /// Handlers run synchronously, on whichever thread made the change: not marshaled to any SynchronizationContext,
+    /// so a UI handler must dispatch to the UI thread itself.  If another thread is already raising this logger's
+    /// events, that thread raises this one too, after the setter has returned.  When the logger's CancellationToken
+    /// is canceled, its events run inside <c>CancellationTokenSource.Cancel()</c>, on the canceling thread.  A
+    /// handler that blocks, blocks the code that made the change.
+    /// </para>
+    /// <para>
     /// Subscriptions are held weakly.  A lambda that captures variables is kept alive only by its (hidden)
     /// closure object, so it can be garbage collected and silently stop receiving events.  Subscribe with an
     /// instance method of an object you keep alive, or keep a reference to the delegate.
+    /// </para>
     /// </remarks>
     public event EventHandler<ValueLoggerStatus> StatusChanged
     {
@@ -403,16 +412,32 @@ public class BaseValueStateLogger<T>(
     /// </summary>
     /// <returns>Completed Value</returns>
     /// <remarks>
+    /// Waits until the logger completes.  To stop waiting without completing the logger, use
+    /// <see cref="ShowAsync(CancellationToken)"/>.
+    /// </remarks>
+    public Task<T?> ShowAsync()
+        => ShowAsync(CancellationToken.None);
+
+    /// <summary>
+    /// Show a dialog (if attached to UI framework)
+    /// </summary>
+    /// <param name="cancellationToken">
+    /// Stops this call waiting: it throws <see cref="OperationCanceledException"/>, and hides the logger if this call
+    /// showed it.  The logger itself stays Pending (to cancel it, use <see cref="TrySetCancelled"/> or Dispose).
+    /// </param>
+    /// <returns>Completed Value</returns>
+    /// <remarks>
     /// Every await uses ConfigureAwait(false): nothing here needs the caller's context, and it keeps a caller that
     /// blocks on the result (e.g. <c>ShowAsync().Wait()</c> on a UI thread) from deadlocking.
     /// </remarks>
-    public async Task<T?> ShowAsync()
+    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled before the
+    /// logger completed</exception>
+    public async Task<T?> ShowAsync(CancellationToken cancellationToken)
     {
         Exception? serilogException = null;
         bool isPending;
         bool madeVisible;   // true: this call showed the logger, so it must hide it again
-        // ReSharper disable once MethodSupportsCancellation
-        await Semaphore.WaitAsync().ConfigureAwait(false);
+        await Semaphore.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
             isPending = StatusUnlocked == ValueLoggerStatus.Pending;
@@ -433,12 +458,15 @@ public class BaseValueStateLogger<T>(
             return Value;
 
         Exception? internalException = null;
+        var stoppedWaiting = false;   // true: the caller's token ended the wait, not the logger completing
         try
         {
-            await WaitCompletedAsync().ConfigureAwait(false);
+            await WaitCompletedAsync().WaitAsync(cancellationToken).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
+            // Either the logger was canceled (a result, like any other) or the caller's token was
+            stoppedWaiting = !_tcs.Task.IsCompleted;
         }
         catch (Exception ex)
         {
@@ -452,6 +480,7 @@ public class BaseValueStateLogger<T>(
             if (madeVisible)
             {
                 serilogException = null;
+                // Not canceled with the caller's token: the logger must be hidden even when the caller stopped waiting
                 // ReSharper disable once MethodSupportsCancellation
                 await Semaphore.WaitAsync().ConfigureAwait(false);
                 try
@@ -466,6 +495,9 @@ public class BaseValueStateLogger<T>(
                 LogInternalError(serilogException);
             }
         }
+
+        if (stoppedWaiting)
+            throw new OperationCanceledException(cancellationToken);
         return Value;
     }
 
