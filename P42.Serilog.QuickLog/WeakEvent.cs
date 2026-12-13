@@ -95,7 +95,7 @@ internal sealed class WeakEvent<TEventArgs>
     /// Call every live subscriber, in subscription order, without holding the lock.
     /// </summary>
     /// <remarks>
-    /// Every handler is called even if one throws.  Afterwards, a single exception is rethrown (with its original
+    /// Every handler is called even if one throws.  Afterward, a single exception is rethrown (with its original
     /// stack trace); several are thrown together in an <see cref="AggregateException"/>.
     /// </remarks>
     public void Raise(object? sender, TEventArgs args)
