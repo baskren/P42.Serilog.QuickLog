@@ -64,15 +64,23 @@ public class QLogEventArgs : EventArgs
     {
         get
         {
+            Exception? internalException = null;
             Semaphore.Wait();
             try
             {
                 return new Dictionary<string, object?>(AttachedPropertiesStore);
             }
+            catch (Exception ex)
+            {
+                internalException = ex;
+            }
             finally
             {
                 Semaphore.Release();
             }
+
+            LogInternalError(internalException);
+            return new Dictionary<string, object?>();
         }
     }
         
@@ -99,6 +107,8 @@ public class QLogEventArgs : EventArgs
     // ReSharper disable once MemberCanBePrivate.Global
     // ReSharper disable once UnusedAutoPropertyAccessor.Global
     public int CallerLineNumber { get; private set; }
+    
+    internal bool IsInternalError { get; set; }
 
         
     private MessageTemplateTextFormatter? Formatter => field ??= new MessageTemplateTextFormatter(MessageTemplate);
@@ -106,6 +116,8 @@ public class QLogEventArgs : EventArgs
         
     // Not disposed: SemaphoreSlim only allocates an OS handle when AvailableWaitHandle is accessed, which never happens here.
     protected readonly SemaphoreSlim Semaphore = new(1, 1);
+    
+    private int _errorAttemps = 0;
     #endregion
         
         
@@ -247,9 +259,9 @@ public class QLogEventArgs : EventArgs
             else
                 logger.Write(serilogEvent);
         }
-        catch (Exception)
+        catch (Exception ex)
         {
-            // ignored
+            LogInternalError(ex);
         }
     }
         
@@ -271,4 +283,11 @@ public class QLogEventArgs : EventArgs
     }
         
     #endregion
+
+    internal void LogInternalError(Exception? ex)
+    {
+        if (ex is null || IsInternalError)
+            return;
+        try { QLog.InternalError(ex); } catch { /* logging should never block the caller */ }
+    }
 }

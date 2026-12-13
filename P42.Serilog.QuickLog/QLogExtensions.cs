@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Threading;
 
 namespace P42.Serilog.QuickLog
@@ -7,7 +8,8 @@ namespace P42.Serilog.QuickLog
     {
         public static void LogException(Thread t, Exception e)
         {
-            QLog.Error(e, $"THREAD: [{t}]");
+            var dict = new Dictionary<string, object?> { { "QLogThread",  t.Name ?? t.ManagedThreadId.ToString() } };
+            QLog.Error(e, attachedProperties: dict);
         }
 
         public static string ExceptionMessageGenerator(this Exception? e, int depth = 0)

@@ -342,6 +342,13 @@ namespace P42.Serilog.QuickLog
         public static QLogEventArgs Error(Exception? ex, string message = "", object?[]? messageParameters = null, Dictionary<string, object?>? attachedProperties = null, string callerClass = "", [CallerMemberName] string method = "", [CallerLineNumber] int lineNumber = 0)
             => Log(new QLogEventArgs(LogLevel.Error, ex, string.Empty, message, messageParameters, attachedProperties, callerClass, method, lineNumber));
 
+        internal static QLogEventArgs InternalError(Exception? ex)
+        {
+            var args = new QLogEventArgs(LogLevel.Error, ex, string.Empty, string.Empty, null, null, string.Empty, string.Empty, 0);
+            args.IsInternalError = true;
+            return Log(args);
+        }
+        
         /// <summary>
         /// Error - without Exception
         /// </summary>

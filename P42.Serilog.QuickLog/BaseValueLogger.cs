@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
-using System.Runtime.ExceptionServices;
 using Serilog.Core;
 
 namespace P42.Serilog.QuickLog
@@ -20,19 +19,30 @@ namespace P42.Serilog.QuickLog
         {
             get
             {
+                Exception? internalException = null;
                 Semaphore.Wait();
                 try
                 {
                     return (T?)AttachedPropertiesStore.GetValueOrDefault("QLogBaseValue");
                 }
+                catch (OperationCanceledException)
+                {
+                }
+                catch (Exception ex)
+                {
+                    internalException = ex;
+                }
                 finally
                 {
                     Semaphore.Release();
                 }
+                LogInternalError(internalException);
+                return default;
             }
             // ReSharper disable once PropertyCanBeMadeInitOnly.Global
             set
             {
+                Exception? internalException = null;
                 Semaphore.Wait();
                 try
                 {
@@ -47,10 +57,19 @@ namespace P42.Serilog.QuickLog
                         EnqueueAction(() => WeakValueEventManager.RaiseEvent(this, value, nameof(ValueChanged)));
                     }
                 }
+                catch (OperationCanceledException)
+                {
+                }
+                catch (Exception ex)
+                {
+                    internalException = ex;
+                }
                 finally
                 {
                     Semaphore.Release();
                 }
+                
+                LogInternalError(internalException);
                 DispatchActions();
             }
         }
@@ -59,8 +78,9 @@ namespace P42.Serilog.QuickLog
         /// Log this instance: the Serilog write (which enumerates AttachedPropertiesStore) is done under Semaphore,
         /// the QLog.Logged event is raised after it is released.  Do not call while holding Semaphore.
         /// </summary>
-        protected void LogLocked()
+        private void LogLocked()
         {
+            Exception? internalException = null;
             Semaphore.Wait();
             try
             {
@@ -68,10 +88,20 @@ namespace P42.Serilog.QuickLog
                 var snapshot = new QLogEventArgs(this);
                 EnqueueAction(() => QLog.RaiseLoggedEvent(this, snapshot));
             }
+            catch (OperationCanceledException)
+            {
+            }
+            catch (Exception ex)
+            {
+                internalException = ex;
+            }
             finally
             {
                 Semaphore.Release();
             }
+            
+            LogInternalError(internalException);
+
             DispatchActions();
         }
 
@@ -114,7 +144,7 @@ namespace P42.Serilog.QuickLog
         // running (events are held until it finishes); all guarded by lock (_pendingEvents)
         private readonly Queue<Action> _pendingActions = new();
         private bool _dispatchingActions;
-        private bool _dispatchSuspended = true;
+        private bool _dispatchSuspended;
 
 
         #endregion
@@ -139,6 +169,8 @@ namespace P42.Serilog.QuickLog
             : base(level, null, title, messageTemplate, messageParameters, attachedProperties, callerClass,
                 callerMethod, lineNumber)
         {
+            _dispatchSuspended = true;
+            
             OnInitialize(value);
 
             // Raised last: this is the first time code outside the constructor can reach the logger (including
@@ -186,7 +218,6 @@ namespace P42.Serilog.QuickLog
                 _dispatchingActions = true;
             }
 
-            ExceptionDispatchInfo? firstException = null;
             while (true)
             {
                 Action? raise;
@@ -202,12 +233,14 @@ namespace P42.Serilog.QuickLog
                 {
                     raise();
                 }
+                catch (OperationCanceledException)
+                {
+                }
                 catch (Exception ex)
                 {
-                    firstException ??= ExceptionDispatchInfo.Capture(ex);
+                    LogInternalError(ex);
                 }
             }
-            firstException?.Throw();
         }
 
     }
