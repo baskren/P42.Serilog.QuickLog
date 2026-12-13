@@ -12,7 +12,7 @@ namespace P42.Serilog.QuickLog
 
 
         /// <summary>
-        /// The Value property uses the AttachedPropertiesStore["QLogBaseValue"] as its backing store and logs changes
+        /// The Value property uses the AttachedPropertiesStore[QLog.ValueKey] as its backing store and logs changes
         /// </summary>
         // ReSharper disable once MemberCanBePrivate.Global
         public virtual T? Value
@@ -23,7 +23,7 @@ namespace P42.Serilog.QuickLog
                 Semaphore.Wait();
                 try
                 {
-                    return (T?)AttachedPropertiesStore.GetValueOrDefault("QLogBaseValue");
+                    return (T?)AttachedPropertiesStore.GetValueOrDefault(QLog.ValueKey);
                 }
                 catch (OperationCanceledException)
                 {
@@ -47,8 +47,8 @@ namespace P42.Serilog.QuickLog
                 Semaphore.Wait();
                 try
                 {
-                    var storedValue = (T?)AttachedPropertiesStore.GetValueOrDefault("QLogBaseValue");
-                    AttachedPropertiesStore["QLogBaseValue"] = value;
+                    var storedValue = (T?)AttachedPropertiesStore.GetValueOrDefault(QLog.ValueKey);
+                    AttachedPropertiesStore[QLog.ValueKey] = value;
                     // Serilog enumerates AttachedPropertiesStore: must happen under the lock
                     if (!Equals(value, storedValue))
                     {

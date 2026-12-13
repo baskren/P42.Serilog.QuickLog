@@ -26,6 +26,10 @@ namespace P42.Serilog.QuickLog
         // ReSharper disable once MemberCanBePrivate.Global
         public static LogLevel SilentLevels { get; set; } = LogLevel.Fatal | LogLevel.Debug | LogLevel.Information;
 
+        public const string ValueKey = "QLogValue";
+        public const string StatusKey = "QLogStatus";
+        public const string IsVisibleKey = "QLogIsVisible";
+
         
         private static readonly AsyncAwaitBestPractices.WeakEventManager<QLogEventArgs> LoggedEventManager = new();
         /// <summary>
@@ -53,6 +57,7 @@ namespace P42.Serilog.QuickLog
         /// </summary>
         /// <param name="args">QLogEventArgs</param>
         /// <exception cref="ArgumentException"></exception>
+        // ReSharper disable once MemberCanBePrivate.Global
         public static QLogEventArgs Log(QLogEventArgs args)
         {
             args.Log();
@@ -60,10 +65,10 @@ namespace P42.Serilog.QuickLog
         }
 
         /// <summary>
-        /// Write to Serilog only (no Logged event), enumerating args' backing store directly.  A value logger calls
+        /// Write to Serilog only (no Logged event), enumerating the args backing store directly.  A value logger calls
         /// this while holding its lock, and raises the Logged event after releasing it.
         /// </summary>
-        /// <returns>The exception the write threw, if any: log it (LogInternalError) only after releasing the lock</returns>
+        /// <returns>The exception thrown, if any.  Log it (LogInternalError) only after releasing the lock</returns>
         internal static Exception? ToSerilog(QLogEventArgs args)
             => args.ToSerilog();
 
@@ -342,8 +347,10 @@ namespace P42.Serilog.QuickLog
 
         internal static QLogEventArgs InternalError(Exception? ex)
         {
-            var args = new QLogEventArgs(LogLevel.Error, ex, string.Empty, string.Empty, null, null, string.Empty, string.Empty, 0);
-            args.IsInternalError = true;
+            var args = new QLogEventArgs(LogLevel.Error, ex, string.Empty, string.Empty, null, null, string.Empty, string.Empty, 0)
+                {
+                    IsInternalError = true
+                };
             return Log(args);
         }
         

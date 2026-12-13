@@ -30,7 +30,8 @@ public class QLogEventArgs : EventArgs
     /// Exception passed to message
     /// </summary>
     // ReSharper disable once MemberCanBePrivate.Global
-    public Exception? Exception { get;  }
+    // ReSharper disable once MemberCanBeProtected.Global
+    public Exception? Exception { get; internal set; }
 
     /// <summary>
     /// Title text
@@ -64,7 +65,7 @@ public class QLogEventArgs : EventArgs
     {
         get
         {
-            Exception? internalException = null;
+            Exception? internalException;
             Semaphore.Wait();
             try
             {
@@ -93,6 +94,7 @@ public class QLogEventArgs : EventArgs
     /// Backing store for <see cref="AttachedProperties"/>.  Value loggers read and write it only under their lock.
     /// </summary>
     private protected readonly Dictionary<string, object?> AttachedPropertiesStore;
+    
         
     /// <summary>
     /// Method that created message
@@ -235,7 +237,7 @@ public class QLogEventArgs : EventArgs
     /// </summary>
     /// <remarks>Enumerates <see cref="AttachedPropertiesStore"/> directly (not <see cref="AttachedProperties"/>, which
     /// takes Semaphore): a value logger must call this while holding Semaphore.</remarks>
-    /// <returns>The exception the write threw, if any.  Not logged here: a value logger calls this under Semaphore,
+    /// <returns>The exception thrown, if any.  Not logged here: a value logger calls this under Semaphore,
     /// and logging raises QLog.Logged, whose handlers may read the logger (SemaphoreSlim is not reentrant).  Pass it
     /// to <see cref="LogInternalError"/> after releasing Semaphore.</returns>
     internal Exception? ToSerilog()
