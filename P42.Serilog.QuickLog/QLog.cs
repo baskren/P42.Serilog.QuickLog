@@ -63,11 +63,9 @@ namespace P42.Serilog.QuickLog
         /// Write to Serilog only (no Logged event), enumerating args' backing store directly.  A value logger calls
         /// this while holding its lock, and raises the Logged event after releasing it.
         /// </summary>
-        internal static QLogEventArgs ToSerilog(QLogEventArgs args)
-        {
-            args.ToSerilog();
-            return args;
-        }
+        /// <returns>The exception the write threw, if any: log it (LogInternalError) only after releasing the lock</returns>
+        internal static Exception? ToSerilog(QLogEventArgs args)
+            => args.ToSerilog();
 
         /// <summary>
         /// Raise the Logged event only (no Serilog write).

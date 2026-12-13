@@ -117,7 +117,6 @@ public class QLogEventArgs : EventArgs
     // Not disposed: SemaphoreSlim only allocates an OS handle when AvailableWaitHandle is accessed, which never happens here.
     protected readonly SemaphoreSlim Semaphore = new(1, 1);
     
-    private int _errorAttemps = 0;
     #endregion
         
         
@@ -183,7 +182,7 @@ public class QLogEventArgs : EventArgs
     /// </summary>
     internal virtual void Log()
     {
-        QLog.ToSerilog(this);
+        LogInternalError(QLog.ToSerilog(this));
         QLog.RaiseLoggedEvent(null, this);
     }
 
@@ -236,15 +235,18 @@ public class QLogEventArgs : EventArgs
     /// </summary>
     /// <remarks>Enumerates <see cref="AttachedPropertiesStore"/> directly (not <see cref="AttachedProperties"/>, which
     /// takes Semaphore): a value logger must call this while holding Semaphore.</remarks>
-    internal void ToSerilog()
+    /// <returns>The exception the write threw, if any.  Not logged here: a value logger calls this under Semaphore,
+    /// and logging raises QLog.Logged, whose handlers may read the logger (SemaphoreSlim is not reentrant).  Pass it
+    /// to <see cref="LogInternalError"/> after releasing Semaphore.</returns>
+    internal Exception? ToSerilog()
     {
         if (Level == LogLevel.None)
-            return;
+            return null;
         
         try
         {
             if (AsSerilogEvent(global::Serilog.Log.Logger) is not { } serilogEvent)
-                return;
+                return null;
 
             ILogger? logger = null;
             foreach (var property in AttachedPropertiesStore)
@@ -258,10 +260,11 @@ public class QLogEventArgs : EventArgs
                 global::Serilog.Log.Write(serilogEvent);
             else
                 logger.Write(serilogEvent);
+            return null;
         }
         catch (Exception ex)
         {
-            LogInternalError(ex);
+            return ex;
         }
     }
         
@@ -284,6 +287,9 @@ public class QLogEventArgs : EventArgs
         
     #endregion
 
+    /// <summary>
+    /// Log an exception the library caught internally.  Raises QLog.Logged: never call while holding Semaphore.
+    /// </summary>
     internal void LogInternalError(Exception? ex)
     {
         if (ex is null || IsInternalError)

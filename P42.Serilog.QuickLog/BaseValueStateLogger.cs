@@ -132,6 +132,7 @@ public class BaseValueStateLogger<T>(
     /// </summary>
     protected override void OnInitialize(T? value)
     {
+        Exception? serilogException = null;
         Exception? internalException = null;
         // ReSharper disable once MethodSupportsCancellation
         Semaphore.Wait();
@@ -139,7 +140,7 @@ public class BaseValueStateLogger<T>(
         {
             AttachedPropertiesStore["QLogBaseValue"] = value;
             AttachedPropertiesStore["QLogBaseValueStatus"] = ValueLoggerStatus.Pending;
-            QLog.ToSerilog(this);
+            serilogException = QLog.ToSerilog(this);
             var snapshot = new QLogEventArgs(this);
             EnqueueAction(() => QLog.RaiseLoggedEvent(this, snapshot));
         }
@@ -153,6 +154,7 @@ public class BaseValueStateLogger<T>(
         finally
         {
             Semaphore.Release();
+            LogInternalError(serilogException);
             LogInternalError(internalException);
         }
 
@@ -220,7 +222,9 @@ public class BaseValueStateLogger<T>(
         var completed = forceComplete || IsValueCompletedTest(value);
         try
         {
+            Exception? serilogException = null;
             Exception? internalException = null;
+            (Exception? serilogException, Exception? internalException)? completedExceptions = null;
             // ReSharper disable once MethodSupportsCancellation
             Semaphore.Wait();
             try
@@ -234,7 +238,7 @@ public class BaseValueStateLogger<T>(
                 if (completed)
                 {
                     AttachedPropertiesStore["QLogBaseValueStatus"] = ValueLoggerStatus.RanToCompletion;
-                    QLog.ToSerilog(this);
+                    serilogException = QLog.ToSerilog(this);
                     var snapshot = new QLogEventArgs(this);
                     EnqueueAction(() => QLog.RaiseLoggedEvent(this, snapshot));
                     if (changed)
@@ -245,7 +249,7 @@ public class BaseValueStateLogger<T>(
                 }
                 else if (changed)
                 {
-                    QLog.ToSerilog(this);
+                    serilogException = QLog.ToSerilog(this);
                     var snapshot = new QLogEventArgs(this);
                     EnqueueAction(() => QLog.RaiseLoggedEvent(this, snapshot));
                     EnqueueAction(() => WeakValueEventManager.RaiseEvent(this, value, nameof(ValueChanged)));
@@ -256,16 +260,20 @@ public class BaseValueStateLogger<T>(
             }
             catch (Exception ex)
             {
-                
                 if (_tcs.Task.IsCanceled || _tcs.Task.IsFaulted || _tcs.Task.IsCompleted)
-                    internalException = ex;
+                    internalException ??= ex;
                 else
-                    internalException = CompleteUnlocked(ValueLoggerStatus.Faulted, () => _tcs.TrySetException(ex));
+                {
+                    completedExceptions = CompleteUnlocked(ValueLoggerStatus.Faulted, () => _tcs.TrySetException(ex));
+                }
             }
             finally
             {
                 Semaphore.Release();
+                LogInternalError(serilogException);
                 LogInternalError(internalException);
+                LogInternalError(completedExceptions?.serilogException);
+                LogInternalError(completedExceptions?.internalException);
             }
 
         }
@@ -284,18 +292,21 @@ public class BaseValueStateLogger<T>(
     {
         try
         {
+            (Exception? serilogException, Exception? internalException)? completedExceptions = null;
             // ReSharper disable once MethodSupportsCancellation
             Semaphore.Wait();
             try
             {
                 if (StatusUnlocked != ValueLoggerStatus.Pending)
                     return false;
-                CompleteUnlocked(status, () => completeTask());
+                completedExceptions = CompleteUnlocked(status, () => completeTask());
                 return true;
             }
             finally
             {
                 Semaphore.Release();
+                LogInternalError(completedExceptions?.serilogException);
+                LogInternalError(completedExceptions?.internalException);
             }
         }
         finally
@@ -309,13 +320,16 @@ public class BaseValueStateLogger<T>(
     /// write the final state to Serilog, then complete the task - so the log entry is written before anything
     /// awaiting the logger resumes, and the task is completed even if the write throws.
     /// </summary>
-    private Exception? CompleteUnlocked(ValueLoggerStatus status, Action completeTask)
+    /// <returns>An exception caught while completing: the caller logs it after releasing Semaphore</returns>
+    private (Exception? serilogException, Exception? internalException) CompleteUnlocked(ValueLoggerStatus status, Action completeTask)
     {
+        Exception? serilogException = null;
+        Exception? internalException = null;
         try
         {
             AttachedPropertiesStore["QLogBaseValueStatus"] = status;
             var snapshot = new QLogEventArgs(this);
-            QLog.ToSerilog(this);
+            serilogException = QLog.ToSerilog(this);
             EnqueueAction(() => QLog.RaiseLoggedEvent(this, snapshot));
             EnqueueAction(() => _weakStatusEventManager.RaiseEvent(this, status, nameof(StatusChanged)));
             // RunContinuationsAsynchronously: awaiters are queued to the pool, never run inline under the lock
@@ -325,13 +339,13 @@ public class BaseValueStateLogger<T>(
         }
         catch (Exception ex)
         {
-            LogInternalError(ex);
+            internalException = ex;
         }
         finally
         {
             completeTask();
         }
-        return null;
+        return (serilogException, internalException);
     }
 
     /// <summary>
@@ -396,17 +410,16 @@ public class BaseValueStateLogger<T>(
             }
             catch (Exception e)
             {
-                internalException = e;
+                LogInternalError(e);
             }
             return Value;
         }
 
         
         AttachedPropertiesStore["QLogIsVisible"] = IsVisible = true;
-        QLog.ToSerilog(this);
+        var serilogException = QLog.ToSerilog(this);
         Semaphore.Release();
-        LogInternalError(internalException);
-        internalException = null;
+        LogInternalError(serilogException);
         
         try
         {
@@ -425,11 +438,11 @@ public class BaseValueStateLogger<T>(
             // ReSharper disable once MethodSupportsCancellation
             await Semaphore.WaitAsync();
             AttachedPropertiesStore["QLogIsVisible"] = IsVisible = false;
-            QLog.ToSerilog(this);
+            serilogException = QLog.ToSerilog(this);
             Semaphore.Release();
+            LogInternalError(serilogException);
+            LogInternalError(internalException);
         }
-        if (internalException != null && !IsInternalError)
-            QLog.InternalError(internalException);
         return Value;
     }
 

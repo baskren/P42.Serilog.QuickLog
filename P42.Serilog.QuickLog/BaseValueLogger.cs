@@ -42,6 +42,7 @@ namespace P42.Serilog.QuickLog
             // ReSharper disable once PropertyCanBeMadeInitOnly.Global
             set
             {
+                Exception? serilogException = null;
                 Exception? internalException = null;
                 Semaphore.Wait();
                 try
@@ -51,7 +52,7 @@ namespace P42.Serilog.QuickLog
                     // Serilog enumerates AttachedPropertiesStore: must happen under the lock
                     if (!Equals(value, storedValue))
                     {
-                        QLog.ToSerilog(this);
+                        serilogException = QLog.ToSerilog(this);
                         var snapshot = new QLogEventArgs(this);
                         EnqueueAction(() => QLog.RaiseLoggedEvent(this, snapshot));
                         EnqueueAction(() => WeakValueEventManager.RaiseEvent(this, value, nameof(ValueChanged)));
@@ -69,6 +70,7 @@ namespace P42.Serilog.QuickLog
                     Semaphore.Release();
                 }
                 
+                LogInternalError(serilogException);
                 LogInternalError(internalException);
                 DispatchActions();
             }
@@ -80,11 +82,12 @@ namespace P42.Serilog.QuickLog
         /// </summary>
         private void LogLocked()
         {
+            Exception? serilogException = null;
             Exception? internalException = null;
             Semaphore.Wait();
             try
             {
-                QLog.ToSerilog(this);
+                serilogException = QLog.ToSerilog(this);
                 var snapshot = new QLogEventArgs(this);
                 EnqueueAction(() => QLog.RaiseLoggedEvent(this, snapshot));
             }
@@ -100,6 +103,7 @@ namespace P42.Serilog.QuickLog
                 Semaphore.Release();
             }
             
+            LogInternalError(serilogException);
             LogInternalError(internalException);
 
             DispatchActions();
