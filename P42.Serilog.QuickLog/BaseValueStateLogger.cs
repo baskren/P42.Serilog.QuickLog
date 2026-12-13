@@ -260,12 +260,10 @@ public class BaseValueStateLogger<T>(
             }
             catch (Exception ex)
             {
-                if (_tcs.Task.IsCanceled || _tcs.Task.IsFaulted || _tcs.Task.IsCompleted)
-                    internalException ??= ex;
+                if (_tcs.Task.IsCompleted || _tcs.Task.IsCanceled || _tcs.Task.IsFaulted)
+                    internalException = ex;
                 else
-                {
                     completedExceptions = CompleteUnlocked(ValueLoggerStatus.Faulted, () => _tcs.TrySetException(ex));
-                }
             }
             finally
             {
