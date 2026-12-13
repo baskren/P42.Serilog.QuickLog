@@ -289,6 +289,105 @@ public class QLogEventArgs : EventArgs
         
     #endregion
 
+
+    #region Action dispatch
+
+    // Events waiting to be raised, whether a thread is raising them, and whether the constructor is still running
+    // (events are held until it finishes); all guarded by lock (_pendingActions).  The queue is created on first use:
+    // plain entries and snapshots never queue anything, so they do not pay for it.
+    private Queue<Action>? _pendingActions;
+    private bool _dispatchingActions;
+    private bool _dispatchSuspended;
+
+    private Queue<Action> PendingActions => LazyInitializer.EnsureInitialized(ref _pendingActions);
+
+    /// <summary>
+    /// Queue an event to be raised by <see cref="DispatchActions"/>.  Call while holding Semaphore, so events are
+    /// queued in the same order as the state changes they report.
+    /// </summary>
+    protected void EnqueueAction(Action raise)
+    {
+        var pendingActions = PendingActions;
+        lock (pendingActions)
+            pendingActions.Enqueue(raise);
+    }
+
+    /// <summary>
+    /// Raise queued events, in order, without holding any lock.  Call after releasing Semaphore.
+    /// </summary>
+    /// <remarks>
+    /// Only one thread raises this instance's events at a time: if another thread (or a handler further up this
+    /// thread's stack) is already dispatching, this returns at once and that dispatcher raises the new events
+    /// after the ones before them.  So handlers never see events out of order, nor run reentrantly, and a
+    /// handler may block on another thread that changes the logger without deadlocking.  The cost: under
+    /// contention, an event may be raised on a different thread, after the setter that caused it has returned.
+    /// If a handler throws, the exception is logged (as an internal error) and the remaining events are still
+    /// raised; nothing is rethrown.
+    /// While dispatch is suspended (<see cref="SuspendActions"/>), events are only queued.
+    /// </remarks>
+    protected void DispatchActions()
+    {
+        // Nothing was ever queued.  An action queued after this read is dispatched by the thread that queued it.
+        if (Volatile.Read(ref _pendingActions) is not { } pendingActions)
+            return;
+
+        lock (pendingActions)
+        {
+            if (_dispatchingActions || _dispatchSuspended)
+                return;
+            _dispatchingActions = true;
+        }
+
+        while (true)
+        {
+            Action? raise;
+            lock (pendingActions)
+            {
+                if (!pendingActions.TryDequeue(out raise))
+                {
+                    _dispatchingActions = false;
+                    break;
+                }
+            }
+            try
+            {
+                raise();
+            }
+            catch (OperationCanceledException)
+            {
+            }
+            catch (Exception ex)
+            {
+                LogInternalError(ex);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Hold queued events (they are only queued) until <see cref="ResumeActions"/>.
+    /// </summary>
+    private protected void SuspendActions()
+    {
+        var pendingActions = PendingActions;
+        lock (pendingActions)
+            _dispatchSuspended = true;
+    }
+
+    /// <summary>
+    /// End <see cref="SuspendActions"/> and raise the events queued meanwhile.  Call without holding Semaphore.
+    /// </summary>
+    private protected void ResumeActions()
+    {
+        var pendingActions = PendingActions;
+        lock (pendingActions)
+            _dispatchSuspended = false;
+
+        DispatchActions();
+    }
+
+    #endregion
+
+
     /// <summary>
     /// Log an exception the library caught internally.  Raises QLog.Logged: never call while holding Semaphore.
     /// </summary>

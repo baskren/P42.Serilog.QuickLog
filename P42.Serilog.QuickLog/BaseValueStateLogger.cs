@@ -16,7 +16,7 @@ namespace P42.Serilog.QuickLog;
 /// the final state is written to Serilog, its events are queued and the TaskCompletionSource is completed, so the two
 /// can never disagree, and the final log entry is written before anything awaiting the logger resumes.  Events
 /// (ValueChanged, StatusChanged, QLog.Logged) are queued under the lock, in the order of the changes they report, and
-/// raised outside it (see <see cref="BaseValueLogger{T}.DispatchActions"/>), because SemaphoreSlim is not reentrant.
+/// raised outside it (see <see cref="QLogEventArgs.DispatchActions"/>), because SemaphoreSlim is not reentrant.
 /// The completing thread raises them right after it releases the lock, but code awaiting the logger runs on the
 /// thread pool and is not ordered with them: subscribe to StatusChanged to act after it is raised.
 /// <para>

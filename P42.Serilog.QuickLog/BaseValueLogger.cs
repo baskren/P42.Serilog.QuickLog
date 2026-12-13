@@ -151,18 +151,6 @@ namespace P42.Serilog.QuickLog
         #endregion
 
 
-        #region Fields
-
-        // Events waiting to be raised, whether a thread is raising them, and whether the constructor is still
-        // running (events are held until it finishes); all guarded by lock (_pendingEvents)
-        private readonly Queue<Action> _pendingActions = new();
-        private bool _dispatchingActions;
-        private bool _dispatchSuspended;
-
-
-        #endregion
-
-
         #region Constructor
 
         // ReSharper disable once MemberCanBeProtected.Global
@@ -182,16 +170,14 @@ namespace P42.Serilog.QuickLog
             : base(level, null, title, messageTemplate, messageParameters, attachedProperties, callerClass,
                 callerMethod, lineNumber)
         {
-            _dispatchSuspended = true;
-            
+            // Events queued until the constructor has finished: the constructor raises them as it returns.
+            SuspendActions();
+
             OnInitialize(value);
 
             // Raised last: this is the first time code outside the constructor can reach the logger (including
             // events queued by a cancellation callback that ran on another thread while OnInitialize was running).
-            lock (_pendingActions)
-                _dispatchSuspended = false;
-            
-            DispatchActions();
+            ResumeActions();
         }
 
         protected virtual void OnInitialize(T? value)
@@ -199,62 +185,6 @@ namespace P42.Serilog.QuickLog
             Value = value;
         }
         #endregion
-
-        /// <summary>
-        /// Queue an event to be raised by <see cref="DispatchActions"/>.  Call while holding Semaphore, so events are
-        /// queued in the same order as the state changes they report.
-        /// </summary>
-        protected void EnqueueAction(Action raise)
-        {
-            lock (_pendingActions)
-                _pendingActions.Enqueue(raise);
-        }
-
-        /// <summary>
-        /// Raise queued events, in order, without holding any lock.  Call after releasing Semaphore.
-        /// </summary>
-        /// <remarks>
-        /// Only one thread raises a logger's events at a time: if another thread (or a handler further up this
-        /// thread's stack) is already dispatching, this returns at once and that dispatcher raises the new events
-        /// after the ones before them.  So handlers never see events out of order, nor run reentrantly, and a
-        /// handler may block on another thread that changes the logger without deadlocking.  The cost: under
-        /// contention, an event may be raised on a different thread, after the setter that caused it has returned.
-        /// If handlers throw, every queued event is still raised; the first exception is then rethrown.
-        /// Until the constructor has finished, events are only queued: the constructor raises them as it returns.
-        /// </remarks>
-        protected void DispatchActions()
-        {
-            lock (_pendingActions)
-            {
-                if (_dispatchingActions || _dispatchSuspended)
-                    return;
-                _dispatchingActions = true;
-            }
-
-            while (true)
-            {
-                Action? raise;
-                lock (_pendingActions)
-                {
-                    if (!_pendingActions.TryDequeue(out raise))
-                    {
-                        _dispatchingActions = false;
-                        break;
-                    }
-                }
-                try
-                {
-                    raise();
-                }
-                catch (OperationCanceledException)
-                {
-                }
-                catch (Exception ex)
-                {
-                    LogInternalError(ex);
-                }
-            }
-        }
 
     }
 }
