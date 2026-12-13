@@ -184,7 +184,9 @@ public class QLogEventArgs : EventArgs
     /// </summary>
     internal virtual void Log()
     {
-        LogInternalError(QLog.ToSerilog(this));
+        var serilogException = QLog.ToSerilog(this);
+        DispatchActions();     // ToSerilog only queues the write
+        LogInternalError(serilogException);
         QLog.RaiseLoggedEvent(null, this);
     }
 
@@ -294,7 +296,7 @@ public class QLogEventArgs : EventArgs
 
     // Events waiting to be raised, whether a thread is raising them, and whether the constructor is still running
     // (events are held until it finishes); all guarded by lock (_pendingActions).  The queue is created on first use:
-    // plain entries and snapshots never queue anything, so they do not pay for it.
+    // snapshots never queue anything, so they do not pay for it.
     private Queue<Action>? _pendingActions;
     private bool _dispatchingActions;
     private bool _dispatchSuspended;

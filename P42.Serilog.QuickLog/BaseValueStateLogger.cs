@@ -452,6 +452,7 @@ public class BaseValueStateLogger<T>(
         {
             Semaphore.Release();
         }
+        DispatchActions();     // ToSerilog only queues the write
         LogInternalError(serilogException);
 
         if (!isPending)
@@ -492,6 +493,7 @@ public class BaseValueStateLogger<T>(
                 {
                     Semaphore.Release();
                 }
+                DispatchActions();
                 LogInternalError(serilogException);
             }
         }
