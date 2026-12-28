@@ -11,12 +11,13 @@ namespace P42.Serilog.QuickLog;
 /// </summary>
 /// <remarks>
 /// Thread safety: every read or write of AttachedPropertiesStore, and every state transition, happens under
-/// <see cref="BaseValueLogger{T}.Semaphore"/>.  The stored status (AttachedPropertiesStore[QLog.StatusKey]) is the
+/// <see cref="QLogEventArgs.StateLock"/>.  The stored status (AttachedPropertiesStore[QLog.StatusKey]) is the
 /// single source of truth: a transition out of Pending is claimed under the lock, and in the same critical section
-/// the final state is written to Serilog, its events are queued and the TaskCompletionSource is completed, so the two
-/// can never disagree, and the final log entry is written before anything awaiting the logger resumes.  Events
+/// the final state is queued for Serilog, its events are queued and the TaskCompletionSource is completed, so the two
+/// can never disagree, and the final log entry is queued before anything awaiting the logger resumes (so
+/// QLog.Flush or QLog.CloseAndFlush, called there, includes it).  Events
 /// (ValueChanged, StatusChanged, QLog.Logged) are queued under the lock, in the order of the changes they report, and
-/// raised outside it (see <see cref="QLogEventArgs.DispatchActions"/>), because SemaphoreSlim is not reentrant.
+/// raised outside it (see <see cref="QLogEventArgs.DispatchActions"/>), so a handler never blocks other users of the logger.
 /// The completing thread raises them right after it releases the lock, but code awaiting the logger runs on the
 /// thread pool and is not ordered with them: subscribe to StatusChanged to act after it is raised.
 /// <para>
@@ -58,20 +59,20 @@ public class BaseValueStateLogger<T>(
     {
         get
         {
-            Semaphore.Wait();
+            StateLock.Enter();
             try
             {
                 return StatusUnlocked;
             }
             finally
             {
-                Semaphore.Release();
+                StateLock.Exit();
             }
         }
     }
 
     /// <summary>
-    /// Only call while holding Semaphore
+    /// Only call while holding StateLock
     /// </summary>
     private ValueLoggerStatus StatusUnlocked
         => AttachedPropertiesStore.GetValueOrDefault(QLog.StatusKey) is ValueLoggerStatus status
@@ -103,7 +104,7 @@ public class BaseValueStateLogger<T>(
     /// <para>
     /// Handlers run synchronously, on whichever thread made the change: not marshaled to any SynchronizationContext,
     /// so a UI handler must dispatch to the UI thread itself.  If another thread is already raising this logger's
-    /// events, that thread raises this one too, after the setter has returned.  When the logger's CancellationToken
+    /// events, this one is raised by that thread or a thread pool thread, possibly after the setter has returned.  When the logger's CancellationToken
     /// is canceled, its events run inside <c>CancellationTokenSource.Cancel()</c>, on the canceling thread.  A
     /// handler that blocks, blocks the code that made the change.
     /// </para>
@@ -126,11 +127,12 @@ public class BaseValueStateLogger<T>(
     #region  Fields
 
     // Field initializers run before the base constructor, so these are ready when OnInitialize is called from it.
-    // RunContinuationsAsynchronously: completing the TCS (done under Semaphore) must never run awaiters inline.
+    // RunContinuationsAsynchronously: completing the TCS (done under StateLock) must never run awaiters inline.
     private readonly TaskCompletionSource<T?> _tcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly CancellationToken _cancellationToken = cancellationToken;
     private CancellationTokenRegistration _cancellationRegistration;
     private volatile bool _isVisible;
+    private int _showCount;     // ShowAsync calls now waiting: visible while there are any.  Guarded by StateLock
 
     #endregion
 
@@ -143,15 +145,14 @@ public class BaseValueStateLogger<T>(
     {
         Exception? serilogException = null;
         Exception? internalException = null;
-        // ReSharper disable once MethodSupportsCancellation
-        Semaphore.Wait();
+        StateLock.Enter();
         try
         {
             AttachedPropertiesStore[QLog.ValueKey] = value;
             AttachedPropertiesStore[QLog.StatusKey] = ValueLoggerStatus.Pending;
-            serilogException = QLog.ToSerilog(this);
             var snapshot = new QLogEventArgs(this);
             EnqueueAction(() => QLog.RaiseLoggedEvent(this, snapshot));
+            serilogException = QLog.ToSerilog(this);
         }
         catch (OperationCanceledException)
         {
@@ -162,7 +163,7 @@ public class BaseValueStateLogger<T>(
         }
         finally
         {
-            Semaphore.Release();
+            StateLock.Exit();
             LogInternalError(serilogException);
             LogInternalError(internalException);
         }
@@ -226,7 +227,7 @@ public class BaseValueStateLogger<T>(
     private bool SetValue(T? value, bool forceComplete)
     {
         // Evaluated before taking the lock: the test may be user code (ProgressLogger.ValueCompletionTest), which
-        // must be free to read Value or Status (SemaphoreSlim is not reentrant).  It decides from `value` alone, so
+        // must be free to wait for other threads that use the logger.  It decides from `value` alone, so
         // evaluating it outside the lock does not break the atomic store-and-complete below.
         var completed = forceComplete || IsValueCompletedTest(value);
         try
@@ -234,8 +235,7 @@ public class BaseValueStateLogger<T>(
             Exception? serilogException = null;
             Exception? internalException = null;
             (Exception? serilogException, Exception? internalException)? completedExceptions = null;
-            // ReSharper disable once MethodSupportsCancellation
-            Semaphore.Wait();
+            StateLock.Enter();
             try
             {
                 // Checked under the lock: once terminal, no further value can be stored
@@ -247,21 +247,21 @@ public class BaseValueStateLogger<T>(
                 if (completed)
                 {
                     AttachedPropertiesStore[QLog.StatusKey] = ValueLoggerStatus.RanToCompletion;
-                    serilogException = QLog.ToSerilog(this);
                     var snapshot = new QLogEventArgs(this);
                     EnqueueAction(() => QLog.RaiseLoggedEvent(this, snapshot));
                     if (changed)
                         EnqueueAction(() => WeakValueEventManager.Raise(this, value));
                     EnqueueAction(() => _weakStatusEventManager.Raise(this, ValueLoggerStatus.RanToCompletion));
+                    serilogException = QLog.ToSerilog(this);
                     _tcs.TrySetResult(value);
 
                 }
                 else if (changed)
                 {
-                    serilogException = QLog.ToSerilog(this);
                     var snapshot = new QLogEventArgs(this);
                     EnqueueAction(() => QLog.RaiseLoggedEvent(this, snapshot));
                     EnqueueAction(() => WeakValueEventManager.Raise(this, value));
+                    serilogException = QLog.ToSerilog(this);
                 }
             }
             catch (OperationCanceledException)
@@ -276,7 +276,7 @@ public class BaseValueStateLogger<T>(
             }
             finally
             {
-                Semaphore.Release();
+                StateLock.Exit();
                 LogInternalError(serilogException);
                 LogInternalError(internalException);
                 LogInternalError(completedExceptions?.serilogException);
@@ -303,8 +303,7 @@ public class BaseValueStateLogger<T>(
         try
         {
             (Exception? serilogException, Exception? internalException)? completedExceptions = null;
-            // ReSharper disable once MethodSupportsCancellation
-            Semaphore.Wait();
+            StateLock.Enter();
             try
             {
                 if (StatusUnlocked != ValueLoggerStatus.Pending)
@@ -314,7 +313,7 @@ public class BaseValueStateLogger<T>(
             }
             finally
             {
-                Semaphore.Release();
+                StateLock.Exit();
                 LogInternalError(completedExceptions?.serilogException);
                 LogInternalError(completedExceptions?.internalException);
             }
@@ -326,15 +325,15 @@ public class BaseValueStateLogger<T>(
     }
 
     /// <summary>
-    /// Only call while holding Semaphore, having just claimed <paramref name="status"/>: queue the final events,
-    /// write the final state to Serilog, then complete the task - so the log entry is written before anything
+    /// Only call while holding StateLock, having just claimed <paramref name="status"/>: queue the final events,
+    /// queue the final state for Serilog, then complete the task - so the log entry is queued before anything
     /// awaiting the logger resumes, and the task is completed even if the write throws.
     /// </summary>
-    /// <returns>An exception caught while completing: the caller logs it after releasing Semaphore</returns>
+    /// <returns>An exception caught while completing: the caller logs it after releasing StateLock</returns>
     private (Exception? serilogException, Exception? internalException) CompleteUnlocked(ValueLoggerStatus status, object obj)
     {
         if (obj is not System.Exception && obj is not CancellationToken)
-            QLog.InternalError(new ArgumentException("obj should be an Exception or CancellationToken"));
+            LogInternalError(new ArgumentException("obj should be an Exception or CancellationToken"));
 
         Exception? serilogException = null;
         Exception? internalException = null;
@@ -395,7 +394,7 @@ public class BaseValueStateLogger<T>(
 
     /// <summary>
     /// A test used by derived classes to check if <paramref name="value"/> completes the logger.
-    /// Called before <paramref name="value"/> is stored, without holding Semaphore: decide from
+    /// Called before <paramref name="value"/> is stored, without holding StateLock: decide from
     /// <paramref name="value"/>, not from Value (which still holds the previous value).
     /// </summary>
     /// <remarks>
@@ -422,8 +421,8 @@ public class BaseValueStateLogger<T>(
     /// Show a dialog (if attached to UI framework)
     /// </summary>
     /// <param name="cancellationToken">
-    /// Stops this call waiting: it throws <see cref="OperationCanceledException"/>, and hides the logger if this call
-    /// showed it.  The logger itself stays Pending (to cancel it, use <see cref="TrySetCancelled"/> or Dispose).
+    /// Stops this call waiting: it throws <see cref="OperationCanceledException"/>, and hides the logger if no other
+    /// ShowAsync call is still waiting.  The logger itself stays Pending (to cancel it, use <see cref="TrySetCancelled"/> or Dispose).
     /// </param>
     /// <returns>Completed Value</returns>
     /// <remarks>
@@ -434,25 +433,19 @@ public class BaseValueStateLogger<T>(
     /// logger completed</exception>
     public async Task<T?> ShowAsync(CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         Exception? serilogException = null;
         bool isPending;
-        bool madeVisible;   // true: this call showed the logger, so it must hide it again
-        await Semaphore.WaitAsync(cancellationToken).ConfigureAwait(false);
-        try
+        lock (StateLock)
         {
             isPending = StatusUnlocked == ValueLoggerStatus.Pending;
-            madeVisible = isPending && !IsVisible;
-            if (madeVisible)
+            if (isPending && ++_showCount == 1)
             {
                 AttachedPropertiesStore[QLog.IsVisibleKey] = IsVisible = true;
                 serilogException = QLog.ToSerilog(this);
             }
         }
-        finally
-        {
-            Semaphore.Release();
-        }
-        DispatchActions();     // ToSerilog only queues the write
+        DispatchActions();     // user code run by the write may have changed the logger
         LogInternalError(serilogException);
 
         if (!isPending)
@@ -472,30 +465,24 @@ public class BaseValueStateLogger<T>(
         catch (Exception ex)
         {
             // A fault is reported by Status and Exception: only log an exception that is not the logger's own
-            if (madeVisible && Exception != ex)
+            if (Exception != ex)
                 internalException = ex;
         }
         finally
         {
             LogInternalError(internalException);
-            if (madeVisible)
+            serilogException = null;
+            // Done even when the caller stopped waiting.  Hidden only by the last caller to leave.
+            lock (StateLock)
             {
-                serilogException = null;
-                // Not canceled with the caller's token: the logger must be hidden even when the caller stopped waiting
-                // ReSharper disable once MethodSupportsCancellation
-                await Semaphore.WaitAsync().ConfigureAwait(false);
-                try
+                if (--_showCount == 0)
                 {
                     AttachedPropertiesStore[QLog.IsVisibleKey] = IsVisible = false;
                     serilogException = QLog.ToSerilog(this);
                 }
-                finally
-                {
-                    Semaphore.Release();
-                }
-                DispatchActions();
-                LogInternalError(serilogException);
             }
+            DispatchActions();
+            LogInternalError(serilogException);
         }
 
         if (stoppedWaiting)

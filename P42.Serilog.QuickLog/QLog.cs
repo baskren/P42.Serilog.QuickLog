@@ -26,6 +26,48 @@ namespace P42.Serilog.QuickLog
         // ReSharper disable once MemberCanBePrivate.Global
         public static LogLevel SilentLevels { get; set; } = LogLevel.Fatal | LogLevel.Debug | LogLevel.Information;
 
+        /// <summary>
+        /// true (the default): entries are written to Serilog on a background thread, so a slow sink does not block the
+        /// code that logs.  At shutdown, call <see cref="CloseAndFlush"/> instead of Serilog's Log.CloseAndFlush(),
+        /// which loses entries that are still queued.
+        /// false: entries are written on the thread that logs.  Use this with AuditTo sinks, whose exceptions are
+        /// otherwise only reported to Serilog's SelfLog.  Setting it to false flushes the entries already queued.
+        /// </summary>
+        /// <remarks>Always written on the thread that logs in a browser, which has no background threads.</remarks>
+        public static bool BackgroundWrites
+        {
+            get => SerilogWriter.IsBackground;
+            set => SerilogWriter.IsBackground = value;
+        }
+
+        /// <summary>
+        /// How many entries were dropped because the background queue was full (sinks slower than logging for too long)
+        /// </summary>
+        public static long DroppedEntries => SerilogWriter.DroppedCount;
+
+        internal static readonly TimeSpan DefaultFlushTimeout = TimeSpan.FromSeconds(5);
+
+        /// <summary>
+        /// Wait until every entry logged before this call is written to Serilog's sinks.  Call it, for example, when a
+        /// mobile app is suspended.
+        /// </summary>
+        /// <param name="timeout">Default: 5 seconds</param>
+        /// <returns>false if it timed out, or was called from a sink</returns>
+        public static bool Flush(TimeSpan? timeout = null)
+            => SerilogWriter.Flush(timeout ?? DefaultFlushTimeout);
+
+        /// <summary>
+        /// <see cref="Flush"/>, then Serilog's Log.CloseAndFlush().  Call it at shutdown.
+        /// </summary>
+        /// <param name="timeout">How long to wait for queued entries.  Default: 5 seconds</param>
+        /// <returns>false if some queued entries were not written in time: they are lost</returns>
+        public static bool CloseAndFlush(TimeSpan? timeout = null)
+        {
+            var flushed = Flush(timeout);
+            global::Serilog.Log.CloseAndFlush();
+            return flushed;
+        }
+
         public const string ValueKey = "QLogValue";
         public const string StatusKey = "QLogStatus";
         public const string IsVisibleKey = "QLogIsVisible";
@@ -44,7 +86,7 @@ namespace P42.Serilog.QuickLog
         /// Handlers run synchronously, on the thread that logged: not marshaled to any SynchronizationContext, so a UI
         /// handler must dispatch to the UI thread itself.  A handler that blocks, blocks the logging call (e.g.
         /// QLog.Error, or a value logger's constructor or setter).  A value logger's entries are raised like its other
-        /// events: by another thread already raising them, if there is one, and inside
+        /// events: if another thread is already raising them, by it or a thread pool thread, and inside
         /// <c>CancellationTokenSource.Cancel()</c> when its token is canceled.  Entries from different loggers or
         /// threads can be raised at the same time: handlers must be thread-safe.
         /// </para>

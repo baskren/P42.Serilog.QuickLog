@@ -20,7 +20,7 @@ namespace P42.Serilog.QuickLog
             get
             {
                 Exception? internalException = null;
-                Semaphore.Wait();
+                StateLock.Enter();
                 try
                 {
                     return (T?)AttachedPropertiesStore.GetValueOrDefault(QLog.ValueKey);
@@ -34,7 +34,7 @@ namespace P42.Serilog.QuickLog
                 }
                 finally
                 {
-                    Semaphore.Release();
+                    StateLock.Exit();
                 }
                 LogInternalError(internalException);
                 return default;
@@ -44,7 +44,7 @@ namespace P42.Serilog.QuickLog
             {
                 Exception? serilogException = null;
                 Exception? internalException = null;
-                Semaphore.Wait();
+                StateLock.Enter();
                 try
                 {
                     var storedValue = (T?)AttachedPropertiesStore.GetValueOrDefault(QLog.ValueKey);
@@ -52,10 +52,10 @@ namespace P42.Serilog.QuickLog
                     // Serilog enumerates AttachedPropertiesStore: must happen under the lock
                     if (!Equals(value, storedValue))
                     {
-                        serilogException = QLog.ToSerilog(this);
                         var snapshot = new QLogEventArgs(this);
                         EnqueueAction(() => QLog.RaiseLoggedEvent(this, snapshot));
                         EnqueueAction(() => WeakValueEventManager.Raise(this, value));
+                        serilogException = QLog.ToSerilog(this);
                     }
                 }
                 catch (OperationCanceledException)
@@ -67,7 +67,7 @@ namespace P42.Serilog.QuickLog
                 }
                 finally
                 {
-                    Semaphore.Release();
+                    StateLock.Exit();
                 }
                 
                 LogInternalError(serilogException);
@@ -77,19 +77,19 @@ namespace P42.Serilog.QuickLog
         }
 
         /// <summary>
-        /// Log this instance: the Serilog write (which enumerates AttachedPropertiesStore) is done under Semaphore,
-        /// the QLog.Logged event is raised after it is released.  Do not call while holding Semaphore.
+        /// Log this instance: the Serilog write (which enumerates AttachedPropertiesStore) is done under StateLock,
+        /// the QLog.Logged event is raised after it is released.  Do not call while holding StateLock.
         /// </summary>
         private void LogLocked()
         {
             Exception? serilogException = null;
             Exception? internalException = null;
-            Semaphore.Wait();
+            StateLock.Enter();
             try
             {
-                serilogException = QLog.ToSerilog(this);
                 var snapshot = new QLogEventArgs(this);
                 EnqueueAction(() => QLog.RaiseLoggedEvent(this, snapshot));
+                serilogException = QLog.ToSerilog(this);
             }
             catch (OperationCanceledException)
             {
@@ -100,7 +100,7 @@ namespace P42.Serilog.QuickLog
             }
             finally
             {
-                Semaphore.Release();
+                StateLock.Exit();
             }
             
             LogInternalError(serilogException);
@@ -110,7 +110,7 @@ namespace P42.Serilog.QuickLog
         }
 
         /// <summary>
-        /// QLog.Log(logger): write under Semaphore, raise Logged with a snapshot.
+        /// QLog.Log(logger): write under StateLock, raise Logged with a snapshot.
         /// </summary>
         internal override void Log()
             => LogLocked();
@@ -130,7 +130,7 @@ namespace P42.Serilog.QuickLog
         /// <para>
         /// Handlers run synchronously, on whichever thread made the change: not marshaled to any SynchronizationContext,
         /// so a UI handler must dispatch to the UI thread itself.  If another thread is already raising this logger's
-        /// events, that thread raises this one too, after the setter has returned.  When the logger's CancellationToken
+        /// events, this one is raised by that thread or a thread pool thread, possibly after the setter has returned.  When the logger's CancellationToken
         /// is canceled, its events run inside <c>CancellationTokenSource.Cancel()</c>, on the canceling thread.  A
         /// handler that blocks, blocks the code that made the change.
         /// </para>

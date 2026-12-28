@@ -98,3 +98,19 @@ QLog.AddLineNumber = LogLevel.Fatal | LogLevel.Error;
 ### Silent Logging
 
 To control which `LogLevels` (Verbose, Debug, Information, Warning, Error, Fatal) will **NOT** be passed along to the `QLog.Logged` event.  By default this is `LogLevels.Verbose | LogLevels.Debug`.
+
+### Background writes
+
+Log entries are written to Serilog on a background thread, so a slow sink does not block your code. At shutdown, call `QLog.CloseAndFlush()` **instead of** Serilog's `Log.CloseAndFlush()`, which loses entries that are still queued:
+```csharp
+using P42.Serilog.QuickLog;
+...
+QLog.CloseAndFlush();
+```
+
+- `QLog.Flush()` waits (5 seconds by default) until everything logged so far is written. Call it when a mobile app is suspended: entries still queued when the OS kills the process are lost.
+- `QLog.Fatal(...)` returns only after its entry is written (or after 5 seconds).
+- If sinks stay slower than logging and 10,000 entries are waiting, new entries are dropped (never `Fatal` ones). `QLog.DroppedEntries` counts them, and Serilog's `SelfLog` reports them.
+- `LogContext` properties are preserved, but thread ID enrichers report the background thread.
+- Message parameters and attached properties are still captured on the calling thread, so logging large objects still takes time there.
+- To write on the calling thread instead (e.g. for `AuditTo` sinks, whose exceptions must reach the caller), set `QLog.BackgroundWrites = false`.

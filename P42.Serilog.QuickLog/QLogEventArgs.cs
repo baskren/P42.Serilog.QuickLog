@@ -58,15 +58,15 @@ public class QLogEventArgs : EventArgs
         
     // ReSharper disable once MemberCanBePrivate.Global
     /// <summary>
-    /// A snapshot of the attached properties, copied under Semaphore: safe to enumerate while another thread
-    /// changes Value or Status.  Do not read while holding Semaphore.
+    /// A snapshot of the attached properties, copied under StateLock: safe to enumerate while another thread
+    /// changes Value or Status.
     /// </summary>
     public IReadOnlyDictionary<string, object?> AttachedProperties
     {
         get
         {
             Exception? internalException;
-            Semaphore.Wait();
+            StateLock.Enter();
             try
             {
                 return new Dictionary<string, object?>(AttachedPropertiesStore);
@@ -77,7 +77,7 @@ public class QLogEventArgs : EventArgs
             }
             finally
             {
-                Semaphore.Release();
+                StateLock.Exit();
             }
 
             LogInternalError(internalException);
@@ -116,8 +116,11 @@ public class QLogEventArgs : EventArgs
     private MessageTemplateTextFormatter? Formatter => field ??= new MessageTemplateTextFormatter(MessageTemplate);
 
         
-    // Not disposed: SemaphoreSlim only allocates an OS handle when AvailableWaitHandle is accessed, which never happens here.
-    protected readonly SemaphoreSlim Semaphore = new(1, 1);
+    /// <summary>
+    /// Guards a value logger's state.  Reentrant, because user code runs while it is held (getters of objects Serilog
+    /// destructures, T.Equals, sinks) and may read this logger.  Never await, or wait for another thread, while holding it.
+    /// </summary>
+    protected readonly Lock StateLock = new();
     
     #endregion
         
@@ -180,13 +183,16 @@ public class QLogEventArgs : EventArgs
     #region  Methods
 
     /// <summary>
-    /// QLog.Log(logger): write under Semaphore, raise Logged with a snapshot.
+    /// QLog.Log(logger): write under StateLock, raise Logged with a snapshot.
     /// </summary>
     internal virtual void Log()
     {
         var serilogException = QLog.ToSerilog(this);
-        DispatchActions();     // ToSerilog only queues the write
         LogInternalError(serilogException);
+        // The process may be about to die.  Not done for value loggers: they write under StateLock, which a sink
+        // may be waiting for.
+        if ((Level & LogLevel.Fatal) != 0)
+            SerilogWriter.Flush(QLog.DefaultFlushTimeout);
         QLog.RaiseLoggedEvent(null, this);
     }
 
@@ -237,11 +243,13 @@ public class QLogEventArgs : EventArgs
     /// <summary>
     /// Write to Serilog's Log.Logger.  Does nothing if Log.Logger is not configured (nowhere to write to).
     /// </summary>
-    /// <remarks>Enumerates <see cref="AttachedPropertiesStore"/> directly (not <see cref="AttachedProperties"/>, which
-    /// takes Semaphore): a value logger must call this while holding Semaphore.</remarks>
-    /// <returns>The exception thrown, if any.  Not logged here: a value logger calls this under Semaphore,
-    /// and logging raises QLog.Logged, whose handlers may read the logger (SemaphoreSlim is not reentrant).  Pass it
-    /// to <see cref="LogInternalError"/> after releasing Semaphore.</returns>
+    /// <remarks>Enumerates <see cref="AttachedPropertiesStore"/> directly (not a copy): a value
+    /// logger must call this while holding StateLock.  Values are captured (destructured) here, on the calling thread;
+    /// the sinks run on <see cref="SerilogWriter"/>'s thread, so a slow one does not block the caller.  Entries are
+    /// queued in order, and before anything awaiting the logger resumes.</remarks>
+    /// <returns>The exception thrown, if any.  Not logged here: a value logger calls this under StateLock, and
+    /// logging raises QLog.Logged, whose handlers must not run under it.  Pass it to <see cref="LogInternalError"/>
+    /// after releasing StateLock.</returns>
     internal Exception? ToSerilog()
     {
         if (Level == LogLevel.None)
@@ -249,21 +257,17 @@ public class QLogEventArgs : EventArgs
         
         try
         {
-            if (AsSerilogEvent(global::Serilog.Log.Logger) is not { } serilogEvent)
+            var logger = global::Serilog.Log.Logger;
+            if (AsSerilogEvent(logger) is not { } serilogEvent)
                 return null;
 
-            ILogger? logger = null;
             foreach (var property in AttachedPropertiesStore)
             {
                 var isSimpleType = IsSimpleType(property.Value);
-                logger = logger?.ForContext(property.Key, property.Value ?? "null", !isSimpleType) ??
-                         global::Serilog.Log.ForContext(property.Key, property.Value ?? "null", !isSimpleType);
+                logger = logger.ForContext(property.Key, property.Value ?? "null", !isSimpleType);
             }
 
-            if (logger == null)
-                EnqueueAction(() => global::Serilog.Log.Write(serilogEvent));
-            else
-                EnqueueAction(() => logger.Write(serilogEvent));
+            SerilogWriter.Write(logger, serilogEvent);
             return null;
         }
         catch (Exception ex)
@@ -296,64 +300,103 @@ public class QLogEventArgs : EventArgs
 
     // Events waiting to be raised, whether a thread is raising them, and whether the constructor is still running
     // (events are held until it finishes); all guarded by lock (_pendingActions).  The queue is created on first use:
-    // snapshots never queue anything, so they do not pay for it.
-    private Queue<Action>? _pendingActions;
+    // plain entries and snapshots never queue anything, so they do not pay for it.
+    private Queue<(Action raise, int threadId)>? _pendingActions;
     private bool _dispatchingActions;
     private bool _dispatchSuspended;
+    private int _dispatcherThreadId;    // the thread raising events; 0 if none, or if it is the thread pool dispatcher
+    private int _dispatcherOwnCount;    // how many of the waiting events were queued by that thread
 
-    private Queue<Action> PendingActions => LazyInitializer.EnsureInitialized(ref _pendingActions);
+    private Queue<(Action raise, int threadId)> PendingActions => LazyInitializer.EnsureInitialized(ref _pendingActions);
 
     /// <summary>
-    /// Queue an event to be raised by <see cref="DispatchActions"/>.  Call while holding Semaphore, so events are
+    /// Queue an event to be raised by <see cref="DispatchActions"/>.  Call while holding StateLock, so events are
     /// queued in the same order as the state changes they report.
     /// </summary>
     protected void EnqueueAction(Action raise)
     {
+        var threadId = Environment.CurrentManagedThreadId;
         var pendingActions = PendingActions;
         lock (pendingActions)
-            pendingActions.Enqueue(raise);
+        {
+            pendingActions.Enqueue((raise, threadId));
+            if (threadId == _dispatcherThreadId)
+                _dispatcherOwnCount++;
+        }
     }
 
     /// <summary>
-    /// Raise queued events, in order, without holding any lock.  Call after releasing Semaphore.
+    /// Raise queued events, in order, without holding any lock.  Call after releasing StateLock.
     /// </summary>
     /// <remarks>
     /// Only one thread raises this instance's events at a time: if another thread (or a handler further up this
-    /// thread's stack) is already dispatching, this returns at once and that dispatcher raises the new events
-    /// after the ones before them.  So handlers never see events out of order, nor run reentrantly, and a
-    /// handler may block on another thread that changes the logger without deadlocking.  The cost: under
-    /// contention, an event may be raised on a different thread, after the setter that caused it has returned.
+    /// thread's stack) is already dispatching, this returns at once and the new events are raised after the ones
+    /// before them.  So handlers never see events out of order, nor run reentrantly, and a handler may block on
+    /// another thread that changes the logger without deadlocking.  The cost: under contention, an event may be
+    /// raised on a different thread, after the setter that caused it has returned.
+    /// A thread raises events only until its own have been raised (including those queued by the handlers it calls);
+    /// any that other threads queued after them are handed to the thread pool, so a thread that changes the logger
+    /// once is never kept busy by others that change it continuously.
     /// If a handler throws, the exception is logged (as an internal error) and the remaining events are still
     /// raised; nothing is rethrown.
     /// While dispatch is suspended (<see cref="SuspendActions"/>), events are only queued.
     /// </remarks>
     protected void DispatchActions()
     {
+        // Reached from user code that runs under the lock (e.g. a getter or sink that sets Value): the outer call
+        // dispatches after it releases the lock.
+        if (StateLock.IsHeldByCurrentThread)
+            return;
+
         // Nothing was ever queued.  An action queued after this read is dispatched by the thread that queued it.
         if (Volatile.Read(ref _pendingActions) is not { } pendingActions)
             return;
 
+        var threadId = Environment.CurrentManagedThreadId;
         lock (pendingActions)
         {
-            if (_dispatchingActions || _dispatchSuspended)
+            if (_dispatchingActions || _dispatchSuspended || pendingActions.Count == 0)
                 return;
             _dispatchingActions = true;
+            _dispatcherThreadId = threadId;
+            _dispatcherOwnCount = 0;
+            foreach (var pending in pendingActions)
+                if (pending.threadId == threadId)
+                    _dispatcherOwnCount++;
         }
 
+        RaisePending(pendingActions, threadId);
+    }
+
+    /// <summary>
+    /// Raise events until none are waiting or, if <paramref name="threadId"/> is not 0, until none of that thread's
+    /// are: the thread pool then raises the rest.  Only call as the current dispatcher.
+    /// </summary>
+    private void RaisePending(Queue<(Action raise, int threadId)> pendingActions, int threadId)
+    {
         while (true)
         {
-            Action? raise;
+            (Action raise, int threadId) pending;
             lock (pendingActions)
             {
-                if (!pendingActions.TryDequeue(out raise))
+                if (pendingActions.Count == 0)
                 {
+                    _dispatcherThreadId = 0;
                     _dispatchingActions = false;
+                    return;
+                }
+                if (threadId != 0 && _dispatcherOwnCount == 0)
+                {
+                    _dispatcherThreadId = 0;    // _dispatchingActions stays true: the pool is now the dispatcher
                     break;
                 }
+                pending = pendingActions.Dequeue();
+                if (threadId != 0 && pending.threadId == threadId)
+                    _dispatcherOwnCount--;
             }
             try
             {
-                raise();
+                pending.raise();
             }
             catch (OperationCanceledException)
             {
@@ -363,6 +406,9 @@ public class QLogEventArgs : EventArgs
                 LogInternalError(ex);
             }
         }
+
+        // Unsafe: do not flow this thread's ExecutionContext into handlers for other threads' events
+        ThreadPool.UnsafeQueueUserWorkItem(_ => RaisePending(pendingActions, 0), null);
     }
 
     /// <summary>
@@ -376,7 +422,7 @@ public class QLogEventArgs : EventArgs
     }
 
     /// <summary>
-    /// End <see cref="SuspendActions"/> and raise the events queued meanwhile.  Call without holding Semaphore.
+    /// End <see cref="SuspendActions"/> and raise the events queued meanwhile.  Call without holding StateLock.
     /// </summary>
     private protected void ResumeActions()
     {
@@ -391,12 +437,18 @@ public class QLogEventArgs : EventArgs
 
 
     /// <summary>
-    /// Log an exception the library caught internally.  Raises QLog.Logged: never call while holding Semaphore.
+    /// Log an exception the library caught internally.  Raises QLog.Logged, so if this thread still
+    /// holds StateLock (a nested call from user code), it is queued for <see cref="DispatchActions"/> instead.
     /// </summary>
     internal void LogInternalError(Exception? ex)
     {
         if (ex is null || IsInternalError)
             return;
+        if (StateLock.IsHeldByCurrentThread)
+        {
+            EnqueueAction(() => QLog.InternalError(ex));
+            return;
+        }
         try { QLog.InternalError(ex); } catch { /* logging should never block the caller */ }
     }
 }
