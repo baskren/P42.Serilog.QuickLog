@@ -22,7 +22,24 @@ internal sealed partial class CrashReportJsonContext : JsonSerializerContext;
 internal static class CrashReportStore
 {
     private const string Key = "P42.Uno.Serilog.QuickLog.CrashReports";
+    private const int OldestToKeep = 10;
     private static readonly TimeSpan LockTimeout = TimeSpan.FromSeconds(2);
+
+    /// <summary>
+    /// The most reports to keep: an application that crashes each time it starts must not fill memory, or the disk
+    /// </summary>
+    public const int MaxReports = 50;
+
+    /// <summary>
+    /// If there are more than <see cref="MaxReports"/>, keep the oldest few (most likely the cause) and the newest
+    /// </summary>
+    /// <returns>The number of reports removed</returns>
+    public static int Trim(List<string> reports)
+    {
+        var excess = Math.Max(0, reports.Count - MaxReports);
+        reports.RemoveRange(Math.Min(OldestToKeep, reports.Count), excess);
+        return excess;
+    }
 
     public static List<string> Load()
     {
@@ -62,6 +79,7 @@ internal static class CrashReportStore
             foreach (var report in removed)
                 reports.Remove(report);
             reports.AddRange(added);
+            Trim(reports);
             Write(reports);
             return true;
         }

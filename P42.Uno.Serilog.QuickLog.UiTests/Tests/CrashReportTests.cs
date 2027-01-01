@@ -31,6 +31,7 @@ public static class CrashReportTests
         ("saved reports: changed by several copies at once", ConcurrentUpdates),
 #endif
         ("saved reports: those of another copy are kept", OtherCopy),
+        ("saved reports: limited over several sessions", LimitedReports),
         ("filters: defaults ignore", DefaultFilters),
         ("filters: add", AddFilter),
         ("filters: remove a default", RemoveFilter),
@@ -234,6 +235,18 @@ public static class CrashReportTests
         await DeclineAsync(t);
     }
 #endif
+
+    private static Task LimitedReports(TestContext t)
+    {
+        for (var session = 1; session <= 60; session++)
+            LibraryInternals.UpdateStored([], [$"session {session}"]);
+        var reports = LibraryInternals.StoredReports;
+        LibraryInternals.StoredReports = [];
+        t.CheckEqual(50, reports.Count, "number of saved reports");
+        t.CheckEqual("session 1", reports[0], "the oldest report");
+        t.CheckEqual("session 60", reports[^1], "the newest report");
+        return Task.CompletedTask;
+    }
 
     private static async Task OtherCopy(TestContext t)
     {

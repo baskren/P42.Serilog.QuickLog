@@ -20,8 +20,9 @@ public static class RelaunchTests
         ("fatal: saved with the waiting reports, not shown", FatalIsSaved),
 #if !__WASM__
         ("fatal: saved without waiting for AdditionalInformation", FatalDoesNotWaitForApplication),
-        ("fatal: saved without waiting for a slow Serilog sink", FatalDoesNotWaitForSink)
+        ("fatal: saved without waiting for a slow Serilog sink", FatalDoesNotWaitForSink),
 #endif
+        ("fatal: many, the oldest and newest are kept", ManyFatals)
     ];
 
     public static IReadOnlyList<(string, Func<TestContext, Task>)> AfterRelaunch =>
@@ -35,6 +36,19 @@ public static class RelaunchTests
         QLog.Fatal(Thrown(new InvalidOperationException("fatal boom")), "dying");
         t.CheckEqual(2, LibraryInternals.StoredReports.Count, "number of saved reports");
         await t.ExpectNoDialogAsync();
+    }
+
+    private static Task ManyFatals(TestContext t)
+    {
+        for (var i = 1; i <= 100; i++)
+            QLog.Fatal($"fatal number {i}.");
+        foreach (var (reports, what) in new[] { (LibraryInternals.CurrentReports, "in memory"), (LibraryInternals.StoredReports, "saved") })
+        {
+            t.CheckEqual(50, reports.Count, "number of reports " + what);
+            t.Check(reports[0].Contains("before fatal"), "the oldest report is kept " + what);
+            t.Check(reports[^1].Contains("fatal number 100."), "the newest report is kept " + what);
+        }
+        return Task.CompletedTask;
     }
 
 #if !__WASM__

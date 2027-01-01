@@ -21,7 +21,7 @@ namespace P42.Uno.Serilog.QuickLog.Internal;
 /// </remarks>
 internal sealed class DialogPresenter
 {
-    private const int MaxReports = 50;      // an error in a loop must not fill memory, or the clipboard
+    private const int MaxReports = CrashReportStore.MaxReports;     // an error in a loop must not fill memory, or the clipboard
     private static readonly TimeSpan RetryDelay = TimeSpan.FromMilliseconds(250);
 
     private readonly DispatcherQueue _dispatcher;
@@ -144,6 +144,7 @@ internal sealed class DialogPresenter
         {
             _isTerminating = true;
             _currentReports.Add(report);
+            _omittedReports += CrashReportStore.Trim(_currentReports);
         }
         Save();
 
@@ -156,7 +157,11 @@ internal sealed class DialogPresenter
                 if (index >= 0)
                     _currentReports[index] = report + additionalInformation;
                 else
-                    _currentReports.Add(report + additionalInformation);    // the user has just sent the first part
+                {
+                    // The user has just sent the first part (or many other Fatal events have replaced it)
+                    _currentReports.Add(report + additionalInformation);
+                    _omittedReports += CrashReportStore.Trim(_currentReports);
+                }
             }
             Save();
         }

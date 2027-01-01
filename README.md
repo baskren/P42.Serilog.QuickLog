@@ -141,7 +141,7 @@ Warning, Error, Fatal and NotImplemented events (see `ReportLevels`) open a dial
   options.IgnoredReports.Add(e => e.Title == "Service Error");
   options.IgnoredReports.Remove(EventFilters.IsInvokeHandlerInvalidCast);
   ```
-- A `Fatal` event is saved, and reported the next time the application starts. It is saved before `AdditionalInformation` is called, then again with what that adds.
+- A `Fatal` event is saved, and reported the next time the application starts. It is saved before `AdditionalInformation` is called, then again with what that adds. At most 50 reports are kept: if there are more, the 10 oldest and the 40 newest.
 - Unhandled exceptions are logged as `Fatal`, and unobserved task exceptions as `Error`, so both are reported. If your application already passes them to `QLog`, set `CaptureUnhandledExceptions = false` before calling `Init`, or they will be reported twice.
 - If several copies of the application (or browser tabs) run at once, each keeps the others' saved reports. A copy that starts shows every saved report, so two may offer the same one.
 - `Init` removes `ReportLevels` from `QLog.SilentLevels`. Change `SilentLevels` only while starting, on one thread.

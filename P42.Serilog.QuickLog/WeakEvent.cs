@@ -37,6 +37,8 @@ internal sealed class WeakEvent<TEventArgs>
 
     private readonly Lock _lock = new();
     private readonly List<Subscription> _subscriptions = [];
+    private int _pruneCount = MinPruneCount;    // Add removes dead subscriptions when there are more than this
+    private const int MinPruneCount = 16;
 
     /// <summary>
     /// Subscribe <paramref name="handler"/> (every delegate in its invocation list).  Null is ignored, as with a
@@ -60,7 +62,13 @@ internal sealed class WeakEvent<TEventArgs>
         }
 
         lock (_lock)
+        {
             _subscriptions.AddRange(subscriptions);
+            // An event that is never raised must not collect dead subscriptions.  Only checked each time the list has
+            // doubled, so adding many live ones stays fast.
+            if (_subscriptions.Count > _pruneCount)
+                RemoveDeadUnlocked();
+        }
     }
 
     /// <summary>
@@ -150,7 +158,10 @@ internal sealed class WeakEvent<TEventArgs>
     /// Only call while holding the lock.
     /// </summary>
     private void RemoveDeadUnlocked()
-        => _subscriptions.RemoveAll(s => s.Target is { } weak && !weak.TryGetTarget(out _));
+    {
+        _subscriptions.RemoveAll(s => s.Target is { } weak && !weak.TryGetTarget(out _));
+        _pruneCount = Math.Max(MinPruneCount, _subscriptions.Count * 2);
+    }
 
     private static bool Matches(Subscription subscription, EventHandler<TEventArgs> handler)
     {
