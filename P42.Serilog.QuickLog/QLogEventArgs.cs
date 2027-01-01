@@ -189,11 +189,18 @@ public class QLogEventArgs : EventArgs
     {
         var serilogException = QLog.ToSerilog(this);
         LogInternalError(serilogException);
-        // The process may be about to die.  Not done for value loggers: they write under StateLock, which a sink
-        // may be waiting for.
-        if ((Level & LogLevel.Fatal) != 0)
-            SerilogWriter.Flush(QLog.DefaultFlushTimeout);
-        QLog.RaiseLoggedEvent(null, this);
+        try
+        {
+            // Before flushing: a handler may save a crash report, which must not wait for a slow sink
+            QLog.RaiseLoggedEvent(null, this);
+        }
+        finally
+        {
+            // The process may be about to die.  Not done for value loggers: they write under StateLock, which a sink
+            // may be waiting for.
+            if ((Level & LogLevel.Fatal) != 0)
+                SerilogWriter.Flush(QLog.DefaultFlushTimeout);
+        }
     }
 
     /// <summary>

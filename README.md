@@ -109,7 +109,7 @@ QLog.CloseAndFlush();
 ```
 
 - `QLog.Flush()` waits (5 seconds by default) until everything logged so far is written. Call it when a mobile app is suspended: entries still queued when the OS kills the process are lost.
-- `QLog.Fatal(...)` returns only after its entry is written (or after 5 seconds).
+- `QLog.Fatal(...)` returns only after its entry is written (or after 5 seconds). `QLog.Logged` is raised before that wait.
 - If sinks stay slower than logging and 10,000 entries are waiting, new entries are dropped (never `Fatal` ones). `QLog.DroppedEntries` counts them, and Serilog's `SelfLog` reports them.
 - `LogContext` properties are preserved, but thread ID enrichers report the background thread.
 - Message parameters and attached properties are still captured on the calling thread, so logging large objects still takes time there.
@@ -141,8 +141,8 @@ Warning, Error, Fatal and NotImplemented events (see `ReportLevels`) open a dial
   options.IgnoredReports.Add(e => e.Title == "Service Error");
   options.IgnoredReports.Remove(EventFilters.IsInvokeHandlerInvalidCast);
   ```
-- A `Fatal` event is saved, and reported the next time the application starts.
-- Unhandled exceptions are only reported if your application passes them to `QLog.Fatal`, or if you set `CaptureUnhandledExceptions = true`. Do not do both.
+- A `Fatal` event is saved, and reported the next time the application starts. It is saved before `AdditionalInformation` is called, then again with what that adds.
+- Unhandled exceptions are logged as `Fatal`, and unobserved task exceptions as `Error`, so both are reported. If your application already passes them to `QLog`, set `CaptureUnhandledExceptions = false` before calling `Init`, or they will be reported twice.
 - `Init` removes `ReportLevels` from `QLog.SilentLevels`.
 
 ### Permission and progress

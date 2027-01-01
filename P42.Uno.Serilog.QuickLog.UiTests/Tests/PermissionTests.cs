@@ -19,7 +19,10 @@ public static class PermissionTests
         ("permission: answered by code closes the dialog", AnsweredByCode),
         ("permission: canceled wait closes the dialog", CanceledWait),
         ("permission: two requests, one at a time", TwoRequests),
-        ("permission: waits for the application's own dialog", WaitsForOwnDialog)
+        ("permission: waits for the application's own dialog", WaitsForOwnDialog),
+#if !__WASM__
+        ("permission: an attached object's getter logs an error", GetterLogs)
+#endif
     ];
 
     private static PermissionLogger Create(string title) => new(title, "May I use {What}?", ["the camera"]);
@@ -101,4 +104,60 @@ public static class PermissionTests
         t.CheckEqual(PermissionState.Granted, await shown, "the answer");
         await t.ExpectNoDialogAsync();
     }
+
+#if !__WASM__
+    private sealed class Attached
+    {
+        public Action? OnRead;
+
+        public string Name
+        {
+            get
+            {
+                Interlocked.Exchange(ref OnRead, null)?.Invoke();
+                return "name";
+            }
+        }
+    }
+
+    /// <summary>
+    /// The getter runs while its logger is locked.  The library must not wait for that logger while it holds a lock
+    /// that logging an error needs: both threads would wait forever.
+    /// </summary>
+    private static async Task GetterLogs(TestContext t)
+    {
+        var serilog = global::Serilog.Log.Logger;
+        global::Serilog.Log.Logger = new global::Serilog.LoggerConfiguration().CreateLogger();     // or getters are not read
+        try
+        {
+            var attached = new Attached();
+            var permission = new PermissionLogger("Permission", "May I?", null, new Dictionary<string, object?> { ["Attached"] = attached });
+            var shown = permission.ShowAsync();
+            await t.ExpectDialogAsync("Permission");
+
+            bool? hasLogged = null;
+            attached.OnRead = () =>
+            {
+                new Thread(() => QLog.Error("makes the UI thread check the logger")).Start();
+                Thread.Sleep(300);
+                // On another thread, with a timeout, so that a deadlock fails this test instead of hanging it
+                var logging = new Thread(() => QLog.Error("logged by a getter")) { IsBackground = true };
+                logging.Start();
+                hasLogged = logging.Join(3000);
+            };
+            await Task.Run(() => permission.Value = PermissionState.Granted);
+
+            t.CheckEqual(true, hasLogged, "whether the getter could log");
+            t.CheckEqual(PermissionState.Granted, await shown, "the answer");
+            await t.ExpectCrashReportAsync();
+            t.CheckEqual(2, LibraryInternals.CurrentReports.Count, "number of reports");
+            t.Click(t.Options.CancelButtonText);
+            await t.ExpectNoDialogAsync();
+        }
+        finally
+        {
+            global::Serilog.Log.Logger = serilog;
+        }
+    }
+#endif
 }

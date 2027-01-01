@@ -1,7 +1,10 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using P42.Serilog.QuickLog;
+using P42.Uno.Serilog.QuickLog;
 using static QuickLogUiTests.TestContext;
 
 namespace QuickLogUiTests;
@@ -14,7 +17,11 @@ public static class RelaunchTests
     /// <summary>Run last: after a Fatal event, crash reports are not shown until the next session</summary>
     public static IReadOnlyList<(string, Func<TestContext, Task>)> BeforeRelaunch =>
     [
-        ("fatal: saved with the waiting reports, not shown", FatalIsSaved)
+        ("fatal: saved with the waiting reports, not shown", FatalIsSaved),
+#if !__WASM__
+        ("fatal: saved without waiting for AdditionalInformation", FatalDoesNotWaitForApplication),
+        ("fatal: saved without waiting for a slow Serilog sink", FatalDoesNotWaitForSink)
+#endif
     ];
 
     public static IReadOnlyList<(string, Func<TestContext, Task>)> AfterRelaunch =>
@@ -29,6 +36,54 @@ public static class RelaunchTests
         t.CheckEqual(2, LibraryInternals.StoredReports.Count, "number of saved reports");
         await t.ExpectNoDialogAsync();
     }
+
+#if !__WASM__
+    private static bool IsStored(string text) => LibraryInternals.StoredReports.Any(report => report.Contains(text));
+
+    private static async Task FatalDoesNotWaitForApplication(TestContext t)
+    {
+        using var release = new ManualResetEventSlim();
+        t.Options.AdditionalInformation = _ =>
+        {
+            release.Wait();
+            return [new CrashReportSection("SLOW SECTION", "slow content")];
+        };
+        var logging = Task.Run(() => QLog.Fatal("slow application"));
+        var isSaved = await WaitUntilAsync(() => IsStored("slow application"), TimeSpan.FromSeconds(2));
+        release.Set();
+        await logging;
+        t.Check(isSaved, "the report is saved while AdditionalInformation runs");
+        t.CheckEqual(1, LibraryInternals.StoredReports.Count(r => r.Contains("slow application") && r.Contains("slow content")),
+            "number of reports saved with the additional information");
+        t.CheckEqual(1, LibraryInternals.StoredReports.Count(r => r.Contains("slow application")), "number of reports saved");
+    }
+
+    private sealed class BlockedSink(ManualResetEventSlim release) : global::Serilog.Core.ILogEventSink
+    {
+        public void Emit(global::Serilog.Events.LogEvent logEvent) => release.Wait();
+    }
+
+    private static async Task FatalDoesNotWaitForSink(TestContext t)
+    {
+        using var release = new ManualResetEventSlim();
+        var serilog = global::Serilog.Log.Logger;
+        global::Serilog.Log.Logger = new global::Serilog.LoggerConfiguration().WriteTo.Sink(new BlockedSink(release)).CreateLogger();
+        try
+        {
+            var logging = Task.Run(() => QLog.Fatal("slow sink"));
+            var isSaved = await WaitUntilAsync(() => IsStored("slow sink"), TimeSpan.FromSeconds(2));
+            var hasReturned = logging.IsCompleted;
+            release.Set();
+            await logging;
+            t.Check(isSaved, "the report is saved while the sink is busy");
+            t.Check(!hasReturned, "QLog.Fatal still waits for the sink");
+        }
+        finally
+        {
+            global::Serilog.Log.Logger = serilog;
+        }
+    }
+#endif
 
     private static async Task FatalIsReported(TestContext t)
     {

@@ -66,8 +66,8 @@ public sealed class QLogUnoOptions
     ];
 
     /// <summary>
-    /// true: log unhandled exceptions as Fatal, and unobserved task exceptions as Error.
-    /// Leave it false (the default) if the application already does this, or they will be reported twice.
+    /// true (the default): log unhandled exceptions as Fatal, and unobserved task exceptions as Error.
+    /// Set it to false if the application already does this, or they will be reported twice.
     /// Only read by the first call to <see cref="QLogUno.Init"/>.
     /// </summary>
     public bool CaptureUnhandledExceptions { get; set; } = true;

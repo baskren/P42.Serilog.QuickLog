@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Net.Http;
+using System.Threading;
 using System.Threading.Tasks;
 using P42.Serilog.QuickLog;
 using P42.Uno.Serilog.QuickLog;
@@ -22,6 +23,9 @@ public static class CrashReportTests
         ("crash report: AdditionalInformation throws", AdditionalInformationThrows),
         ("crash report: AdditionalInformation logs", AdditionalInformationLogs),
         ("crash report: many errors, one dialog", ManyErrors),
+#if !__WASM__
+        ("crash report: many errors at once, on many threads", ManyThreads),
+#endif
         ("filters: defaults ignore", DefaultFilters),
         ("filters: add", AddFilter),
         ("filters: remove a default", RemoveFilter),
@@ -100,6 +104,22 @@ public static class CrashReportTests
         t.CheckEqual(50, LibraryInternals.CurrentReports.Count, "number of reports kept");
         await DeclineAsync(t);
     }
+
+#if !__WASM__
+    private static async Task ManyThreads(TestContext t)
+    {
+        t.Options.AdditionalInformation = _ =>
+        {
+            Thread.Sleep(50);       // so they overlap
+            return null;
+        };
+        var threads = Enumerable.Range(0, 200).Select(_ => new Thread(() => QLog.Error("storm"))).ToList();
+        threads.ForEach(thread => thread.Start());
+        await Task.Run(() => threads.ForEach(thread => thread.Join()));
+        t.CheckEqual(50, LibraryInternals.CurrentReports.Count, "number of reports kept");
+        await DeclineAsync(t);
+    }
+#endif
 
     private static async Task DefaultFilters(TestContext t)
     {

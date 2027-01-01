@@ -30,13 +30,16 @@ internal sealed class DialogPresenter
     private volatile QLogUnoOptions _options;
     private volatile ApplicationDescription _application;
 
-    // Guarded by _lock
+    // Guarded by _lock.  Never read a logger's state, or call the application's code, while holding it: another thread
+    // may hold that logger's StateLock while it logs, and so be waiting for _lock.
     private readonly Lock _lock = new();
     private readonly List<PermissionLogger> _permissions = [];
     private readonly List<ProgressLogger> _progresses = [];
     private readonly List<string> _previousReports;
     private readonly List<string> _currentReports = [];
     private int _omittedReports;
+    private int _unfinishedReports;        // being described, by the threads that logged them: they count for MaxReports
+    private int _shownCount;               // VisibilityChanged(true) events received
     private bool _isTerminating;            // a Fatal event was logged: leave the reports for the next session
 
     // The dialog now shown.  UI thread only.
@@ -72,10 +75,15 @@ internal sealed class DialogPresenter
         if ((e.Level & options.ReportLevels) == 0)
             return;
 
-        var isFatal = (e.Level & LogLevel.Fatal) != 0;
+        if ((e.Level & LogLevel.Fatal) != 0)
+        {
+            AddFatalReport(e, options);
+            return;
+        }
+
         try
         {
-            if (!isFatal && options.IgnoredReports.Any(isIgnored => isIgnored(e)))
+            if (options.IgnoredReports.Any(isIgnored => isIgnored(e)))
                 return;
         }
         catch (Exception ex)
@@ -85,31 +93,68 @@ internal sealed class DialogPresenter
 
         lock (_lock)
         {
-            if (!isFatal && _currentReports.Count >= MaxReports)
+            if (_currentReports.Count + _unfinishedReports >= MaxReports)
             {
                 _omittedReports++;
                 return;
             }
+            _unfinishedReports++;
         }
 
-        // Not under the lock: calls the application's AdditionalInformation
-        var report = CrashReportBuilder.DescribeEvent(e, options, _application);
+        string? report = null;
+        try
+        {
+            report = CrashReportBuilder.DescribeEvent(e, _application)
+                     + CrashReportBuilder.DescribeAdditionalInformation(e, options);
+        }
+        finally
+        {
+            lock (_lock)
+            {
+                _unfinishedReports--;
+                if (report is not null)
+                {
+                    _currentReports.Add(report);
+                    if (_isTerminating)
+                        SaveUnlocked();
+                }
+            }
+        }
+        OnChanged();
+    }
+
+    private void AddFatalReport(QLogEventArgs e, QLogUnoOptions options)
+    {
+        // Saved before calling the application's code, which may never return
+        var report = CrashReportBuilder.DescribeEvent(e, _application);
         lock (_lock)
         {
+            _isTerminating = true;
             _currentReports.Add(report);
-            _isTerminating |= isFatal;
-            if (_isTerminating)
-                SaveUnlocked();
+            SaveUnlocked();
         }
+
+        var additionalInformation = CrashReportBuilder.DescribeAdditionalInformation(e, options);
+        if (additionalInformation.Length > 0)
+            lock (_lock)
+            {
+                var index = _currentReports.FindIndex(r => ReferenceEquals(r, report));
+                if (index >= 0)
+                    _currentReports[index] = report + additionalInformation;
+                else
+                    _currentReports.Add(report + additionalInformation);    // the user has just sent the first part
+                SaveUnlocked();
+            }
         OnChanged();
     }
 
     public void OnVisibilityChanged(object? sender, bool isVisible)
     {
-        // Loggers are removed by PruneUnlocked
+        // Loggers are removed by GetWaiting
         if (isVisible)
             lock (_lock)
             {
+                _shownCount++;
                 if (sender is PermissionLogger permission && !_permissions.Contains(permission))
                     _permissions.Add(permission);
                 else if (sender is ProgressLogger progress && !_progresses.Contains(progress))
@@ -131,10 +176,32 @@ internal sealed class DialogPresenter
 
     private void SaveUnlocked() => CrashReportStore.Save([.. _previousReports, .. _currentReports]);
 
-    private void PruneUnlocked()
+    /// <summary>
+    /// The loggers that are waiting for the user, and whether there are reports to show.  Forgets the other loggers.
+    /// </summary>
+    private (List<PermissionLogger> permissions, List<ProgressLogger> progresses, bool hasReports) GetWaiting()
     {
-        _permissions.RemoveAll(p => !IsWaiting(p));
-        _progresses.RemoveAll(p => !IsWaiting(p));
+        List<PermissionLogger> permissions;
+        List<ProgressLogger> progresses;
+        int shownCount;
+        lock (_lock)
+            (permissions, progresses, shownCount) = ([.. _permissions], [.. _progresses], _shownCount);
+
+        // Not under _lock: waits for the loggers' StateLock
+        permissions.RemoveAll(p => !IsWaiting(p));
+        progresses.RemoveAll(p => !IsWaiting(p));
+
+        lock (_lock)
+        {
+            // If one was shown meanwhile, it may be one that was hidden when checked: keep them all.  OnChanged
+            // causes another call.
+            if (shownCount == _shownCount)
+            {
+                _permissions.RemoveAll(p => !permissions.Contains(p));
+                _progresses.RemoveAll(p => !progresses.Contains(p));
+            }
+            return (permissions, progresses, HasReportsUnlocked);
+        }
     }
 
     private static bool IsWaiting<T>(BaseValueStateLogger<T> logger)
@@ -152,17 +219,13 @@ internal sealed class DialogPresenter
         if (_dialog is null || !_isDialogOpened || _isHiding)
             return;
 
-        bool isObsolete;
-        lock (_lock)
+        var (permissions, progresses, hasReports) = GetWaiting();
+        var isObsolete = _dialogLogger switch
         {
-            PruneUnlocked();
-            isObsolete = _dialogLogger switch
-            {
-                PermissionLogger permission => !_permissions.Contains(permission),
-                ProgressLogger progress => !_progresses.Contains(progress) || _permissions.Count > 0 || HasReportsUnlocked,
-                _ => false
-            };
-        }
+            PermissionLogger permission => !permissions.Contains(permission),
+            ProgressLogger progress => !progresses.Contains(progress) || permissions.Count > 0 || hasReports,
+            _ => false
+        };
         if (!isObsolete)
             return;
         _isHiding = true;
@@ -192,16 +255,9 @@ internal sealed class DialogPresenter
     /// <returns>false if there is nothing to show</returns>
     private async Task<bool> ShowNextAsync()
     {
-        PermissionLogger? permission;
-        ProgressLogger? progress;
-        bool hasReports;
-        lock (_lock)
-        {
-            PruneUnlocked();
-            permission = _permissions.FirstOrDefault();
-            progress = _progresses.FirstOrDefault();
-            hasReports = HasReportsUnlocked;
-        }
+        var (permissions, progresses, hasReports) = GetWaiting();
+        var permission = permissions.FirstOrDefault();
+        var progress = progresses.FirstOrDefault();
         if (permission is null && progress is null && !hasReports)
             return false;
 

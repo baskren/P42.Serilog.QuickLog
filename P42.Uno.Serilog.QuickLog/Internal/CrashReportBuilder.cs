@@ -38,9 +38,9 @@ internal static class CrashReportBuilder
     [ThreadStatic] private static bool _isCollecting;
 
     /// <summary>
-    /// Describe one event.  Called on the thread that logged it.
+    /// Describe one event, without the application's AdditionalInformation.  Called on the thread that logged it.
     /// </summary>
-    public static string DescribeEvent(QLogEventArgs e, QLogUnoOptions options, ApplicationDescription application)
+    public static string DescribeEvent(QLogEventArgs e, ApplicationDescription application)
     {
         var text = new StringBuilder();
         AppendSection(text, "EVENT DESCRIPTION", string.Join('\n',
@@ -58,7 +58,6 @@ internal static class CrashReportBuilder
             ? new StackTrace().ToString()
             : e.Exception.ExceptionMessageGenerator());
 
-        AppendAdditionalInformation(text, e, options);
         return text.ToString();
     }
 
@@ -74,11 +73,15 @@ internal static class CrashReportBuilder
         }
     }
 
-    private static void AppendAdditionalInformation(StringBuilder text, QLogEventArgs e, QLogUnoOptions options)
+    /// <summary>
+    /// The sections to append to <see cref="DescribeEvent"/>.  Calls the application's code: never call it under a lock.
+    /// </summary>
+    public static string DescribeAdditionalInformation(QLogEventArgs e, QLogUnoOptions options)
     {
         if (_isCollecting || options.AdditionalInformation is not { } additionalInformation)
-            return;
+            return string.Empty;
 
+        var text = new StringBuilder();
         _isCollecting = true;
         try
         {
@@ -94,6 +97,7 @@ internal static class CrashReportBuilder
         {
             _isCollecting = false;
         }
+        return text.ToString();
     }
 
     /// <summary>
