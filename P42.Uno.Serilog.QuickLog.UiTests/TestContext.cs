@@ -29,11 +29,8 @@ public sealed class TestContext(Window window)
     public void Initialize()
     {
         Options = new QLogUnoOptions { SupportEmail = "support@example.com" };
-        ApplyOptions();
+        QLogUno.Init(window, Options);
     }
-
-    /// <summary>Needed after changing Options.IgnoredReports</summary>
-    public void ApplyOptions() => QLogUno.Init(window, Options);
 
     public IReadOnlyList<ContentDialog> Dialogs =>
     [

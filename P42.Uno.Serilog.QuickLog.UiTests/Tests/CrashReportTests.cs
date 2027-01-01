@@ -34,7 +34,9 @@ public static class CrashReportTests
         ("filters: defaults ignore", DefaultFilters),
         ("filters: add", AddFilter),
         ("filters: remove a default", RemoveFilter),
-        ("filters: changes after Init have no effect", ChangedFilter),
+#if !__WASM__
+        ("filters: changed while other threads log", ChangedWhileLogging),
+#endif
         ("filters: one that throws does not hide the event", ThrowingFilter)
     ];
 
@@ -190,7 +192,6 @@ public static class CrashReportTests
     private static async Task AddFilter(TestContext t)
     {
         t.Options.IgnoredReports.Add(e => e.Title == "mine");
-        t.ApplyOptions();
         QLog.Error("mine", "message");
         await t.ExpectNoDialogAsync();
         QLog.Error("not mine", "message");
@@ -200,17 +201,39 @@ public static class CrashReportTests
     private static async Task RemoveFilter(TestContext t)
     {
         t.Check(t.Options.IgnoredReports.Remove(EventFilters.IsCancellation), "a default filter can be removed");
-        t.ApplyOptions();
         QLog.Error(Thrown(new TaskCanceledException()));
         await DeclineAsync(t);
     }
 
-    private static async Task ChangedFilter(TestContext t)
+#if !__WASM__
+    private static async Task ChangedWhileLogging(TestContext t)
     {
-        t.Options.IgnoredReports.Add(_ => true);
+        t.Options.IgnoredReports.Add(_ => true);        // so an event is only reported if reading the filters fails
+        using var stop = new CancellationTokenSource();
+        var changing = Task.Run(() =>
+        {
+            Func<QLogEventArgs, bool> filter = _ => false;
+            while (!stop.IsCancellationRequested)
+            {
+                t.Options.IgnoredReports.Insert(0, filter);
+                t.Options.IgnoredReports.Remove(filter);
+            }
+        });
+        await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => Task.Run(() =>
+        {
+            for (var i = 0; i < 2000; i++)
+                QLog.Error("ignored");
+        })));
+        stop.Cancel();
+        await changing;
+        t.CheckEqual(5, t.Options.IgnoredReports.Count, "number of filters");
+        await t.ExpectNoDialogAsync();
+
+        t.Options.IgnoredReports.Clear();
         QLog.Error("an error");
         await DeclineAsync(t);
     }
+#endif
 
     private static async Task OtherCopy(TestContext t)
     {
@@ -230,7 +253,6 @@ public static class CrashReportTests
     private static async Task ThrowingFilter(TestContext t)
     {
         t.Options.IgnoredReports.Add(_ => throw new InvalidOperationException("bad filter"));
-        t.ApplyOptions();
         QLog.Error("an error");
         await DeclineAsync(t);
     }

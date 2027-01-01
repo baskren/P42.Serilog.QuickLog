@@ -31,11 +31,10 @@ internal sealed class DialogPresenter
     private sealed record Settings(
         Window Window,
         QLogUnoOptions Options,
-        ApplicationDescription Application,
-        Func<QLogEventArgs, bool>[] IgnoredReports)     // a copy: any thread that logs reads it
+        ApplicationDescription Application)
     {
         public static Settings Create(Window window, QLogUnoOptions options)
-            => new(window, options, ApplicationDescription.Create(options), [.. options.IgnoredReports]);
+            => new(window, options, ApplicationDescription.Create(options));
     }
 
     // Guarded by _saveLock: held while writing the file, so a slow disk never blocks the UI thread's use of _lock.
@@ -97,7 +96,7 @@ internal sealed class DialogPresenter
 
         try
         {
-            if (settings.IgnoredReports.Any(isIgnored => isIgnored(e)))
+            if (options.IgnoredReports.Any(isIgnored => isIgnored(e)))
                 return;
         }
         catch (Exception ex)
@@ -420,7 +419,7 @@ internal sealed class DialogPresenter
 
     private async Task ShowReportsAsync(XamlRoot xamlRoot)
     {
-        var (window, options, application, _) = _settings;
+        var (window, options, application) = _settings;
         var dialog = new ContentDialog
         {
             XamlRoot = xamlRoot,

@@ -136,7 +136,7 @@ QLogUno.Init(MainWindow, new QLogUnoOptions
 Warning, Error, Fatal and NotImplemented events (see `ReportLevels`) open a dialog that offers to copy or share a report. Events that match any of the `IgnoredReports` are not reported (except `Fatal` ones).
 
 - `AdditionalInformation` adds your application's own sections to the report. It is called when the event is logged, on the thread that logged it, so it must not wait for the UI thread.
-- `IgnoredReports` starts with the filters in `EventFilters` (cancellations, dropped connections and two framework issues). Change it before calling `Init`, which copies it:
+- `IgnoredReports` starts with the filters in `EventFilters` (cancellations, dropped connections and two framework issues). Change it at any time, from any thread; changes apply to events logged after them:
   ```csharp
   options.IgnoredReports.Add(e => e.Title == "Service Error");
   options.IgnoredReports.Remove(EventFilters.IsInvokeHandlerInvalidCast);

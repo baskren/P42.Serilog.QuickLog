@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using P42.Serilog.QuickLog;
+using P42.Uno.Serilog.QuickLog.Internal;
 
 namespace P42.Uno.Serilog.QuickLog;
 
@@ -54,16 +55,14 @@ public sealed class QLogUnoOptions
     /// </summary>
     /// <remarks>
     /// Not used for Fatal events, which are always reported.  Filters run on the thread that logged; if one throws,
-    /// the event is reported.  <see cref="QLogUno.Init"/> copies the list: later changes have no effect until it is
-    /// called again.
+    /// the event is reported.  The list can be changed at any time, on any thread: changes apply to the events logged
+    /// after them.
     /// </remarks>
-    public List<Func<QLogEventArgs, bool>> IgnoredReports { get; } =
-    [
+    public IList<Func<QLogEventArgs, bool>> IgnoredReports { get; } = new CopyOnWriteList<Func<QLogEventArgs, bool>>(
         EventFilters.IsCancellation,
         EventFilters.IsConnectionFailure,
         EventFilters.IsInvokeHandlerInvalidCast,
-        EventFilters.IsDisposeAsyncNotSupported
-    ];
+        EventFilters.IsDisposeAsyncNotSupported);
 
     /// <summary>
     /// true (the default): log unhandled exceptions as Fatal, and unobserved task exceptions as Error.
