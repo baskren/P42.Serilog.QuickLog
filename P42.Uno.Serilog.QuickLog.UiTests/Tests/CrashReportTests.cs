@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Net.Http;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using P42.Serilog.QuickLog;
@@ -25,10 +26,15 @@ public static class CrashReportTests
         ("crash report: many errors, one dialog", ManyErrors),
 #if !__WASM__
         ("crash report: many errors at once, on many threads", ManyThreads),
+        ("crash report: AdditionalInformation logs on another thread", AdditionalInformationLogsElsewhere),
+        ("crash report: unobserved task exception", UnobservedTaskException),
+        ("saved reports: changed by several copies at once", ConcurrentUpdates),
 #endif
+        ("saved reports: those of another copy are kept", OtherCopy),
         ("filters: defaults ignore", DefaultFilters),
         ("filters: add", AddFilter),
         ("filters: remove a default", RemoveFilter),
+        ("filters: changes after Init have no effect", ChangedFilter),
         ("filters: one that throws does not hide the event", ThrowingFilter)
     ];
 
@@ -119,6 +125,58 @@ public static class CrashReportTests
         t.CheckEqual(50, LibraryInternals.CurrentReports.Count, "number of reports kept");
         await DeclineAsync(t);
     }
+
+    private static async Task AdditionalInformationLogsElsewhere(TestContext t)
+    {
+        var calls = 0;
+        t.Options.AdditionalInformation = _ =>
+        {
+            if (Interlocked.Increment(ref calls) < 5)
+            {
+                var thread = new Thread(() => QLog.Error("nested"));
+                thread.Start();
+                thread.Join();
+            }
+            return [Section];
+        };
+        await Task.Run(() => QLog.Error("an error"));
+        t.CheckEqual(1, calls, "number of calls of AdditionalInformation");
+        t.CheckEqual(2, LibraryInternals.CurrentReports.Count, "number of reports");
+        await DeclineAsync(t);
+    }
+
+    private static async Task UnobservedTaskException(TestContext t)
+    {
+        bool? isPoolThread = null;
+        t.Options.AdditionalInformation = _ =>
+        {
+            isPoolThread = Thread.CurrentThread.IsThreadPoolThread;
+            return null;
+        };
+        AbandonTask();
+        await Task.Delay(300);
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        await t.ExpectCrashReportAsync();
+        t.CheckEqual(true, isPoolThread, "whether it is reported on a pool thread, not the finalizer's");
+        await DeclineAsync(t);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]      // so that nothing here keeps the task alive
+    private static void AbandonTask() => Task.Run(() => throw new InvalidOperationException("unobserved"));
+
+    private static async Task ConcurrentUpdates(TestContext t)
+    {
+        // Each update opens and locks the file itself, as another process would
+        await Task.WhenAll(Enumerable.Range(0, 4).Select(copy => Task.Run(() =>
+        {
+            for (var i = 0; i < 10; i++)
+                LibraryInternals.UpdateStored([], [$"{copy}-{i}"]);
+        })));
+        var count = LibraryInternals.StoredReports.Distinct().Count();
+        LibraryInternals.StoredReports = [];
+        t.CheckEqual(40, count, "number of saved reports");
+    }
 #endif
 
     private static async Task DefaultFilters(TestContext t)
@@ -132,6 +190,7 @@ public static class CrashReportTests
     private static async Task AddFilter(TestContext t)
     {
         t.Options.IgnoredReports.Add(e => e.Title == "mine");
+        t.ApplyOptions();
         QLog.Error("mine", "message");
         await t.ExpectNoDialogAsync();
         QLog.Error("not mine", "message");
@@ -141,13 +200,37 @@ public static class CrashReportTests
     private static async Task RemoveFilter(TestContext t)
     {
         t.Check(t.Options.IgnoredReports.Remove(EventFilters.IsCancellation), "a default filter can be removed");
+        t.ApplyOptions();
         QLog.Error(Thrown(new TaskCanceledException()));
         await DeclineAsync(t);
+    }
+
+    private static async Task ChangedFilter(TestContext t)
+    {
+        t.Options.IgnoredReports.Add(_ => true);
+        QLog.Error("an error");
+        await DeclineAsync(t);
+    }
+
+    private static async Task OtherCopy(TestContext t)
+    {
+        LibraryInternals.UpdateStored([], ["other copy"]);
+        try
+        {
+            QLog.Error("an error");
+            await DeclineAsync(t);
+            t.CheckEqual("other copy", string.Join(",", LibraryInternals.StoredReports), "the saved reports");
+        }
+        finally
+        {
+            LibraryInternals.StoredReports = [];
+        }
     }
 
     private static async Task ThrowingFilter(TestContext t)
     {
         t.Options.IgnoredReports.Add(_ => throw new InvalidOperationException("bad filter"));
+        t.ApplyOptions();
         QLog.Error("an error");
         await DeclineAsync(t);
     }

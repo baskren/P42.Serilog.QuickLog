@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.Linq;
 using System.Reflection;
 using System.Text;
+using System.Threading;
 using Microsoft.UI.Xaml;
 using P42.Serilog.QuickLog;
 using Windows.Networking.Connectivity;
@@ -34,8 +35,14 @@ internal sealed record ApplicationDescription(string Name, string Version, strin
 
 internal static class CrashReportBuilder
 {
-    // true while this thread is in AdditionalInformation: it may log, which must not call it again
-    [ThreadStatic] private static bool _isCollecting;
+    // Active while AdditionalInformation runs: it may log, which must not call it again.  Flows to the tasks and threads
+    // it starts.  An object, so that those still running after it returns see that it is no longer active.
+    private static readonly AsyncLocal<Collection?> CurrentCollection = new();
+
+    private sealed class Collection
+    {
+        public volatile bool IsActive = true;
+    }
 
     /// <summary>
     /// Describe one event, without the application's AdditionalInformation.  Called on the thread that logged it.
@@ -78,11 +85,12 @@ internal static class CrashReportBuilder
     /// </summary>
     public static string DescribeAdditionalInformation(QLogEventArgs e, QLogUnoOptions options)
     {
-        if (_isCollecting || options.AdditionalInformation is not { } additionalInformation)
+        if (CurrentCollection.Value is { IsActive: true } || options.AdditionalInformation is not { } additionalInformation)
             return string.Empty;
 
         var text = new StringBuilder();
-        _isCollecting = true;
+        var outer = CurrentCollection.Value;
+        var collection = CurrentCollection.Value = new Collection();
         try
         {
             // Enumerated here: it may be an iterator that throws
@@ -95,7 +103,8 @@ internal static class CrashReportBuilder
         }
         finally
         {
-            _isCollecting = false;
+            collection.IsActive = false;
+            CurrentCollection.Value = outer;
         }
         return text.ToString();
     }

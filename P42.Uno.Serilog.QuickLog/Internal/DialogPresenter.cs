@@ -26,9 +26,22 @@ internal sealed class DialogPresenter
 
     private readonly DispatcherQueue _dispatcher;
     private readonly SemaphoreSlim _wake = new(0);
-    private volatile Window _window;
-    private volatile QLogUnoOptions _options;
-    private volatile ApplicationDescription _application;
+    private volatile Settings _settings;    // replaced as a whole, so no thread sees a mix of old and new
+
+    private sealed record Settings(
+        Window Window,
+        QLogUnoOptions Options,
+        ApplicationDescription Application,
+        Func<QLogEventArgs, bool>[] IgnoredReports)     // a copy: any thread that logs reads it
+    {
+        public static Settings Create(Window window, QLogUnoOptions options)
+            => new(window, options, ApplicationDescription.Create(options), [.. options.IgnoredReports]);
+    }
+
+    // Guarded by _saveLock: held while writing the file, so a slow disk never blocks the UI thread's use of _lock.
+    // May take _lock while holding it, never the reverse.
+    private readonly Lock _saveLock = new();
+    private List<string> _savedReports;     // this session's share of the file
 
     // Guarded by _lock.  Never read a logger's state, or call the application's code, while holding it: another thread
     // may hold that logger's StateLock while it logs, and so be waiting for _lock.
@@ -50,18 +63,18 @@ internal sealed class DialogPresenter
 
     public DialogPresenter(Window window, QLogUnoOptions options)
     {
-        _window = window;
-        _options = options;
-        _application = ApplicationDescription.Create(options);
+        _settings = Settings.Create(window, options);
         _dispatcher = window.DispatcherQueue;
         _previousReports = CrashReportStore.Load();
+        _savedReports = [.. _previousReports];
     }
 
     public void Configure(Window window, QLogUnoOptions options)
     {
-        _window = window;
-        _application = ApplicationDescription.Create(options);
-        _options = options;
+        // The dialogs are shown by a loop on the first window's thread, which cannot use another thread's window
+        if (!_dispatcher.HasThreadAccess || !window.DispatcherQueue.HasThreadAccess)
+            throw new InvalidOperationException("QLogUno.Init must be called on the UI thread of the first window, with a window of that thread");
+        _settings = Settings.Create(window, options);
     }
 
     public void Start() => _dispatcher.TryEnqueue(() => _ = RunAsync());
@@ -71,19 +84,20 @@ internal sealed class DialogPresenter
 
     public void OnLogged(object? sender, QLogEventArgs e)
     {
-        var options = _options;
+        var settings = _settings;
+        var options = settings.Options;
         if ((e.Level & options.ReportLevels) == 0)
             return;
 
         if ((e.Level & LogLevel.Fatal) != 0)
         {
-            AddFatalReport(e, options);
+            AddFatalReport(e, settings);
             return;
         }
 
         try
         {
-            if (options.IgnoredReports.Any(isIgnored => isIgnored(e)))
+            if (settings.IgnoredReports.Any(isIgnored => isIgnored(e)))
                 return;
         }
         catch (Exception ex)
@@ -102,9 +116,10 @@ internal sealed class DialogPresenter
         }
 
         string? report = null;
+        bool isTerminating;
         try
         {
-            report = CrashReportBuilder.DescribeEvent(e, _application)
+            report = CrashReportBuilder.DescribeEvent(e, settings.Application)
                      + CrashReportBuilder.DescribeAdditionalInformation(e, options);
         }
         finally
@@ -113,29 +128,29 @@ internal sealed class DialogPresenter
             {
                 _unfinishedReports--;
                 if (report is not null)
-                {
                     _currentReports.Add(report);
-                    if (_isTerminating)
-                        SaveUnlocked();
-                }
+                isTerminating = _isTerminating;
             }
         }
+        if (isTerminating)
+            Save();
         OnChanged();
     }
 
-    private void AddFatalReport(QLogEventArgs e, QLogUnoOptions options)
+    private void AddFatalReport(QLogEventArgs e, Settings settings)
     {
         // Saved before calling the application's code, which may never return
-        var report = CrashReportBuilder.DescribeEvent(e, _application);
+        var report = CrashReportBuilder.DescribeEvent(e, settings.Application);
         lock (_lock)
         {
             _isTerminating = true;
             _currentReports.Add(report);
-            SaveUnlocked();
         }
+        Save();
 
-        var additionalInformation = CrashReportBuilder.DescribeAdditionalInformation(e, options);
+        var additionalInformation = CrashReportBuilder.DescribeAdditionalInformation(e, settings.Options);
         if (additionalInformation.Length > 0)
+        {
             lock (_lock)
             {
                 var index = _currentReports.FindIndex(r => ReferenceEquals(r, report));
@@ -143,8 +158,9 @@ internal sealed class DialogPresenter
                     _currentReports[index] = report + additionalInformation;
                 else
                     _currentReports.Add(report + additionalInformation);    // the user has just sent the first part
-                SaveUnlocked();
             }
+            Save();
+        }
         OnChanged();
     }
 
@@ -174,7 +190,27 @@ internal sealed class DialogPresenter
 
     #region What to show
 
-    private void SaveUnlocked() => CrashReportStore.Save([.. _previousReports, .. _currentReports]);
+    /// <summary>
+    /// Save the reports the next session must show.  Call without holding _lock.
+    /// </summary>
+    private void Save()
+    {
+        lock (_saveLock)
+        {
+            List<string> reports;
+            lock (_lock)
+                reports = _isTerminating ? [.. _previousReports, .. _currentReports] : [.. _previousReports];
+
+            // Only the differences: other copies of the application use the same file
+            var removed = new List<string>(_savedReports);
+            var added = new List<string>();
+            foreach (var report in reports)
+                if (!removed.Remove(report))
+                    added.Add(report);
+            if (CrashReportStore.Update(removed, added))
+                _savedReports = reports;
+        }
+    }
 
     /// <summary>
     /// The loggers that are waiting for the user, and whether there are reports to show.  Forgets the other loggers.
@@ -262,7 +298,7 @@ internal sealed class DialogPresenter
             return false;
 
         // WinUI throws if the application is showing a ContentDialog, but Uno would show this one over it
-        if (_window.Content?.XamlRoot is not { } xamlRoot || IsContentDialogOpen(xamlRoot))
+        if (_settings.Window.Content?.XamlRoot is not { } xamlRoot || IsContentDialogOpen(xamlRoot))
         {
             await Task.Delay(RetryDelay);
             return true;        // look again: what to show may have changed
@@ -329,7 +365,7 @@ internal sealed class DialogPresenter
 
     private async Task ShowPermissionAsync(PermissionLogger logger, XamlRoot xamlRoot)
     {
-        var options = _options;
+        var options = _settings.Options;
         var result = await ShowAsync(new ContentDialog
         {
             XamlRoot = xamlRoot,
@@ -355,7 +391,7 @@ internal sealed class DialogPresenter
 
     private async Task ShowProgressAsync(ProgressLogger logger, XamlRoot xamlRoot)
     {
-        var options = _options;
+        var options = _settings.Options;
         var view = new ProgressView(logger, _dispatcher);
         try
         {
@@ -384,7 +420,7 @@ internal sealed class DialogPresenter
 
     private async Task ShowReportsAsync(XamlRoot xamlRoot)
     {
-        var options = _options;
+        var (window, options, application, _) = _settings;
         var dialog = new ContentDialog
         {
             XamlRoot = xamlRoot,
@@ -410,17 +446,16 @@ internal sealed class DialogPresenter
             _previousReports.Clear();
             _currentReports.Clear();
             _omittedReports = 0;
-            SaveUnlocked();
         }
+        Save();
         if (result is not (ContentDialogResult.Primary or ContentDialogResult.Secondary))
             return;
 
-        var application = _application;
         var document = CrashReportBuilder.BuildDocument(previous, current, omitted, options, application);
         if (result == ContentDialogResult.Primary)
             ReportSharing.Copy(document);
         else
-            ReportSharing.Share(_window, $"{application.Name} CRASH REPORT", document);
+            ReportSharing.Share(window, $"{application.Name} CRASH REPORT", document);
     }
 
     #endregion

@@ -41,9 +41,28 @@ internal static class SerilogWriter
         get => _isBackground;
         set
         {
-            _isBackground = value;
-            if (!value)
-                Flush(QLog.DefaultFlushTimeout);
+            lock (Gate)
+            {
+                // Entries are queued until none are waiting: written directly, they would overtake those
+                if (!value)
+                    WaitUntilEmpty(QLog.DefaultFlushTimeout);
+                _isBackground = value;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Only call while holding Gate (released while waiting).  Gives up after the timeout, or if called by a sink.
+    /// </summary>
+    private static void WaitUntilEmpty(TimeSpan timeout)
+    {
+        var stopwatch = Stopwatch.StartNew();
+        while (_writtenCount < _queuedCount && Thread.CurrentThread != _worker)
+        {
+            var remaining = timeout - stopwatch.Elapsed;
+            if (remaining <= TimeSpan.Zero)
+                return;
+            Monitor.Wait(Gate, remaining);
         }
     }
 
@@ -63,10 +82,16 @@ internal static class SerilogWriter
 
         // Enrichers run on the worker: the context lets them see the caller's AsyncLocals (e.g. LogContext)
         var entry = new Entry(logger, logEvent, ExecutionContext.Capture());
-        bool isFirstDrop;
+        var isFirstDrop = false;
+        bool isBackground;
         lock (Gate)
         {
-            if (Entries.Count < Capacity || logEvent.Level == LogEventLevel.Fatal)
+            isBackground = _isBackground;       // may have been turned off since it was checked above
+            if (!isBackground)
+            {
+                // Written below, not under Gate
+            }
+            else if (Entries.Count < Capacity || logEvent.Level == LogEventLevel.Fatal)
             {
                 EnsureWorker();
                 Entries.Enqueue(entry);
@@ -74,10 +99,15 @@ internal static class SerilogWriter
                 Monitor.PulseAll(Gate);     // All: flushing threads wait on the same monitor as the worker
                 return;
             }
-            isFirstDrop = _unreportedDrops++ == 0;
-            Interlocked.Increment(ref _droppedCount);
+            else
+            {
+                isFirstDrop = _unreportedDrops++ == 0;
+                Interlocked.Increment(ref _droppedCount);
+            }
         }
-        if (isFirstDrop)
+        if (!isBackground)
+            logger.Write(logEvent);
+        else if (isFirstDrop)
             Report("QLog: background queue is full ({0} entries), dropping new entries", Capacity);
     }
 

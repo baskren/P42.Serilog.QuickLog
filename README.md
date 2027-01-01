@@ -113,7 +113,7 @@ QLog.CloseAndFlush();
 - If sinks stay slower than logging and 10,000 entries are waiting, new entries are dropped (never `Fatal` ones). `QLog.DroppedEntries` counts them, and Serilog's `SelfLog` reports them.
 - `LogContext` properties are preserved, but thread ID enrichers report the background thread.
 - Message parameters and attached properties are still captured on the calling thread, so logging large objects still takes time there.
-- To write on the calling thread instead (e.g. for `AuditTo` sinks, whose exceptions must reach the caller), set `QLog.BackgroundWrites = false`.
+- To write on the calling thread instead (e.g. for `AuditTo` sinks, whose exceptions must reach the caller), set `QLog.BackgroundWrites = false`. It first waits (up to 5 seconds) until nothing is queued, so entries stay in order.
 
 ## Dialogs for Uno Platform and WinUI: P42.Uno.Serilog.QuickLog
 
@@ -136,14 +136,16 @@ QLogUno.Init(MainWindow, new QLogUnoOptions
 Warning, Error, Fatal and NotImplemented events (see `ReportLevels`) open a dialog that offers to copy or share a report. Events that match any of the `IgnoredReports` are not reported (except `Fatal` ones).
 
 - `AdditionalInformation` adds your application's own sections to the report. It is called when the event is logged, on the thread that logged it, so it must not wait for the UI thread.
-- `IgnoredReports` starts with the filters in `EventFilters` (cancellations, dropped connections and two framework issues). Change it before calling `Init`:
+- `IgnoredReports` starts with the filters in `EventFilters` (cancellations, dropped connections and two framework issues). Change it before calling `Init`, which copies it:
   ```csharp
   options.IgnoredReports.Add(e => e.Title == "Service Error");
   options.IgnoredReports.Remove(EventFilters.IsInvokeHandlerInvalidCast);
   ```
 - A `Fatal` event is saved, and reported the next time the application starts. It is saved before `AdditionalInformation` is called, then again with what that adds.
 - Unhandled exceptions are logged as `Fatal`, and unobserved task exceptions as `Error`, so both are reported. If your application already passes them to `QLog`, set `CaptureUnhandledExceptions = false` before calling `Init`, or they will be reported twice.
-- `Init` removes `ReportLevels` from `QLog.SilentLevels`.
+- If several copies of the application (or browser tabs) run at once, each keeps the others' saved reports. A copy that starts shows every saved report, so two may offer the same one.
+- `Init` removes `ReportLevels` from `QLog.SilentLevels`. Change `SilentLevels` only while starting, on one thread.
+- `Init` can be called again to change the window or the options, but only on the same UI thread.
 
 ### Permission and progress
 
@@ -163,6 +165,7 @@ await shown;
 - Progress from 0 to 1 fills the bar. Any other value (e.g. `double.NaN`) shows an indeterminate one.
 - The Cancel button only cancels the logger: check its `Status`, or subscribe to `StatusChanged`, to stop the work. Set `CanCancelProgress = false` to remove the button.
 - One dialog is shown at a time: permission requests first, then crash reports, then progress.
-- Never block the UI thread on `ShowAsync()` (e.g. with `.Wait()`): the dialog could not open.
+- Never block the UI thread on `ShowAsync()` (e.g. with `.Wait()`): the dialog could not open. The same applies to any thread that is in a handler of the same logger's events, or of `QLog.Logged` for that logger: its events are raised one at a time, so `ShowAsync()` cannot be seen until the handler returns. Start it there without waiting.
+- Properties of objects attached to a logger are read while that logger is locked, so their getters must not wait for the UI thread.
 
 To support another UI framework, subscribe to `QLog.VisibilityChanged`.

@@ -23,6 +23,7 @@ namespace P42.Serilog.QuickLog
         /// <summary>
         /// Flagged levels that will not fire QLog.Logged event
         /// </summary>
+        /// <remarks>Set it while starting, on one thread: |= and &amp;= on several threads can undo each other.</remarks>
         // ReSharper disable once MemberCanBePrivate.Global
         public static LogLevel SilentLevels { get; set; } = LogLevel.Fatal | LogLevel.Debug | LogLevel.Information;
 
@@ -31,7 +32,8 @@ namespace P42.Serilog.QuickLog
         /// code that logs.  At shutdown, call <see cref="CloseAndFlush"/> instead of Serilog's Log.CloseAndFlush(),
         /// which loses entries that are still queued.
         /// false: entries are written on the thread that logs.  Use this with AuditTo sinks, whose exceptions are
-        /// otherwise only reported to Serilog's SelfLog.  Setting it to false flushes the entries already queued.
+        /// otherwise only reported to Serilog's SelfLog.  Setting it to false first waits (up to 5 seconds) until
+        /// no entries are queued, so that they stay in order.
         /// </summary>
         /// <remarks>Always written on the thread that logs in a browser, which has no background threads.</remarks>
         public static bool BackgroundWrites

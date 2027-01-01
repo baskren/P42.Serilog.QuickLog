@@ -54,8 +54,8 @@ public sealed class QLogUnoOptions
     /// </summary>
     /// <remarks>
     /// Not used for Fatal events, which are always reported.  Filters run on the thread that logged; if one throws,
-    /// the event is reported.  Change the list before calling <see cref="QLogUno.Init"/>, not after: it is then read
-    /// by any thread that logs.
+    /// the event is reported.  <see cref="QLogUno.Init"/> copies the list: later changes have no effect until it is
+    /// called again.
     /// </remarks>
     public List<Func<QLogEventArgs, bool>> IgnoredReports { get; } =
     [

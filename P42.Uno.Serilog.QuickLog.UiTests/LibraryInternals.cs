@@ -27,6 +27,16 @@ internal static class LibraryInternals
         => (T)(Presenter.GetType().GetField(name, All) ?? throw new MissingFieldException("DialogPresenter", name))
             .GetValue(Presenter)!;
 
+    private static object? Application
+    {
+        get
+        {
+            var settings = PresenterField<object>("_settings");
+            return (settings.GetType().GetProperty("Application", All) ?? throw new MissingMemberException("Settings", "Application"))
+                .GetValue(settings);
+        }
+    }
+
     /// <summary>Reports waiting to be sent, logged in this session</summary>
     public static List<string> CurrentReports => PresenterField<List<string>>("_currentReports");
 
@@ -34,12 +44,16 @@ internal static class LibraryInternals
     public static string BuildDocument(QLogUnoOptions options)
         => (string)Invoke("CrashReportBuilder", "BuildDocument",
             PresenterField<List<string>>("_previousReports"), CurrentReports, 0, options,
-            PresenterField<object>("_application"))!;
+            Application)!;
 
     /// <summary>Reports saved for the next session</summary>
     public static List<string> StoredReports
     {
         get => (List<string>)Invoke("CrashReportStore", "Load")!;
-        set => Invoke("CrashReportStore", "Save", value);
+        set => UpdateStored(StoredReports, value);
     }
+
+    /// <summary>Change the saved reports, as another running copy of the application would</summary>
+    public static void UpdateStored(List<string> removed, List<string> added)
+        => Invoke("CrashReportStore", "Update", removed, added);
 }

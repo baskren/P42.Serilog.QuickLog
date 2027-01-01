@@ -1,4 +1,5 @@
 using System;
+using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.UI.Xaml;
 using P42.Serilog.QuickLog;
@@ -22,7 +23,8 @@ public static class QLogUno
     /// </summary>
     /// <param name="window">The window to show dialogs in</param>
     /// <param name="options">Settings</param>
-    /// <remarks>Calling it again changes the window and the options.</remarks>
+    /// <remarks>Calling it again changes the window and the options.  The window must be on the same UI thread.</remarks>
+    /// <exception cref="InvalidOperationException">Called again on another thread, or with a window of another thread</exception>
     public static void Init(Window window, QLogUnoOptions? options = null)
     {
         ArgumentNullException.ThrowIfNull(window);
@@ -46,15 +48,19 @@ public static class QLogUno
         Application.Current.UnhandledException += (_, e) => LogUnhandled(e.Exception, "Application.UnhandledException");
         AppDomain.CurrentDomain.UnhandledException += (_, e) =>
             LogUnhandled(e.ExceptionObject as Exception, "AppDomain.UnhandledException");
-        TaskScheduler.UnobservedTaskException += (_, e) => QLog.Error(e.Exception, "TaskScheduler.UnobservedTaskException");
+        // Raised on the finalizer thread, which the application's filters and AdditionalInformation must not hold up
+        TaskScheduler.UnobservedTaskException += (_, e) =>
+        {
+            var exception = e.Exception;
+            ThreadPool.UnsafeQueueUserWorkItem(_ => QLog.Error(exception, "TaskScheduler.UnobservedTaskException"), null);
+        };
     }
 
     private static void LogUnhandled(Exception? exception, string message)
     {
         // The same exception can be raised by both events
-        if (exception is not null && ReferenceEquals(exception, _lastUnhandled))
+        if (ReferenceEquals(Interlocked.Exchange(ref _lastUnhandled, exception), exception) && exception is not null)
             return;
-        _lastUnhandled = exception;
         QLog.Fatal(exception, message);
     }
 }
