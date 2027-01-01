@@ -442,6 +442,7 @@ public class BaseValueStateLogger<T>(
             if (isPending && ++_showCount == 1)
             {
                 AttachedPropertiesStore[QLog.IsVisibleKey] = IsVisible = true;
+                EnqueueAction(() => QLog.RaiseVisibilityChanged(this, true));
                 serilogException = QLog.ToSerilog(this);
             }
         }
@@ -478,6 +479,7 @@ public class BaseValueStateLogger<T>(
                 if (--_showCount == 0)
                 {
                     AttachedPropertiesStore[QLog.IsVisibleKey] = IsVisible = false;
+                    EnqueueAction(() => QLog.RaiseVisibilityChanged(this, false));
                     serilogException = QLog.ToSerilog(this);
                 }
             }

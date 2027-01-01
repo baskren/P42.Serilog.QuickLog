@@ -102,6 +102,26 @@ namespace P42.Serilog.QuickLog
             remove => LoggedEventManager.Remove(value);
         }
 
+        private static readonly WeakEvent<bool> VisibilityChangedEventManager = new();
+        /// <summary>
+        /// Raised when a value logger (ProgressLogger, PermissionLogger, ...) should be shown (true: the first
+        /// ShowAsync call started waiting) or hidden (false: the last one stopped, e.g. because the logger completed).
+        /// Subscribe to it to attach a UI framework.
+        /// </summary>
+        /// <remarks>
+        /// Sender is the live logger.  Not affected by <see cref="SilentLevels"/>.  Raised like a value logger's other
+        /// events: in order, outside its lock, on whichever thread made the change, so a UI handler must dispatch to
+        /// the UI thread itself.  Subscriptions are held weakly: see <see cref="Logged"/>.
+        /// </remarks>
+        public static event EventHandler<bool> VisibilityChanged
+        {
+            add => VisibilityChangedEventManager.Add(value);
+            remove => VisibilityChangedEventManager.Remove(value);
+        }
+
+        internal static void RaiseVisibilityChanged(object sender, bool isVisible)
+            => VisibilityChangedEventManager.Raise(sender, isVisible);
+
         /// <summary>
         /// Log entry
         /// </summary>

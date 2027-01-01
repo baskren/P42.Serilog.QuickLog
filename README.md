@@ -114,3 +114,50 @@ QLog.CloseAndFlush();
 - `LogContext` properties are preserved, but thread ID enrichers report the background thread.
 - Message parameters and attached properties are still captured on the calling thread, so logging large objects still takes time there.
 - To write on the calling thread instead (e.g. for `AuditTo` sinks, whose exceptions must reach the caller), set `QLog.BackgroundWrites = false`.
+
+## Dialogs for Uno Platform and WinUI: P42.Uno.Serilog.QuickLog
+
+The `P42.Uno.Serilog.QuickLog` library shows crash reports to the user, and the dialogs for `PermissionLogger` and `ProgressLogger`. Initialize it on the UI thread, early in `OnLaunched`:
+```csharp
+using P42.Uno.Serilog.QuickLog;
+...
+QLogUno.Init(MainWindow, new QLogUnoOptions
+{
+    SupportEmail = "support@example.com",
+    AdditionalInformation = e =>
+    [
+        new CrashReportSection("ACTIVE DOCUMENT", MyDocument.Current?.ToString() ?? "none")
+    ]
+});
+```
+
+### Crash reports
+
+Warning, Error, Fatal and NotImplemented events (see `ReportLevels`) open a dialog that offers to copy or share a report. Cancellations and dropped connections are ignored; use `ShouldReport` to ignore more.
+
+- `AdditionalInformation` adds your application's own sections to the report. It is called when the event is logged, on the thread that logged it, so it must not wait for the UI thread.
+- A `Fatal` event is saved, and reported the next time the application starts.
+- Unhandled exceptions are only reported if your application passes them to `QLog.Fatal`, or if you set `CaptureUnhandledExceptions = true`. Do not do both.
+- `Init` removes `ReportLevels` from `QLog.SilentLevels`.
+
+### Permission and progress
+
+Creating a logger does not show anything: `ShowAsync()` does.
+```csharp
+var permission = new PermissionLogger("Camera", "May {App} use the camera?", ["MyApp"]);
+if (await permission.ShowAsync() == PermissionState.Granted)
+    ...
+
+var progress = new ProgressLogger("Download", 0, value => value >= 1, "Downloading {File}", ["data.zip"]);
+var shown = progress.ShowAsync();
+progress.Value = 0.5;       // from any thread
+progress.Value = 1;         // completes the logger, which closes the dialog
+await shown;
+```
+
+- Progress from 0 to 1 fills the bar. Any other value (e.g. `double.NaN`) shows an indeterminate one.
+- The Cancel button only cancels the logger: check its `Status`, or subscribe to `StatusChanged`, to stop the work. Set `CanCancelProgress = false` to remove the button.
+- One dialog is shown at a time: permission requests first, then crash reports, then progress.
+- Never block the UI thread on `ShowAsync()` (e.g. with `.Wait()`): the dialog could not open.
+
+To support another UI framework, subscribe to `QLog.VisibilityChanged`.
