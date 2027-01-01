@@ -49,10 +49,21 @@ public sealed class QLogUnoOptions
         LogLevel.Warning | LogLevel.Error | LogLevel.Fatal | LogLevel.NotImplemented;
 
     /// <summary>
-    /// Return false to not report an event.  Not called for Fatal events (always reported), nor for events already
-    /// ignored by the library: cancellations and dropped network connections.  Runs on the thread that logged.
+    /// An event is not reported if any of these returns true.  Starts with the filters in <see cref="EventFilters"/>:
+    /// add your own, or remove (or Clear) the ones you do not want.
     /// </summary>
-    public Func<QLogEventArgs, bool>? ShouldReport { get; set; }
+    /// <remarks>
+    /// Not used for Fatal events, which are always reported.  Filters run on the thread that logged; if one throws,
+    /// the event is reported.  Change the list before calling <see cref="QLogUno.Init"/>, not after: it is then read
+    /// by any thread that logs.
+    /// </remarks>
+    public List<Func<QLogEventArgs, bool>> IgnoredReports { get; } =
+    [
+        EventFilters.IsCancellation,
+        EventFilters.IsConnectionFailure,
+        EventFilters.IsInvokeHandlerInvalidCast,
+        EventFilters.IsDisposeAsyncNotSupported
+    ];
 
     /// <summary>
     /// true: log unhandled exceptions as Fatal, and unobserved task exceptions as Error.

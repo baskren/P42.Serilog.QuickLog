@@ -75,12 +75,12 @@ internal sealed class DialogPresenter
         var isFatal = (e.Level & LogLevel.Fatal) != 0;
         try
         {
-            if (!isFatal && (EventFilter.IsIgnored(e) || options.ShouldReport?.Invoke(e) == false))
+            if (!isFatal && options.IgnoredReports.Any(isIgnored => isIgnored(e)))
                 return;
         }
         catch (Exception ex)
         {
-            Debug.WriteLine(ex);    // ShouldReport threw: report the event
+            Debug.WriteLine(ex);    // a filter threw: report the event
         }
 
         lock (_lock)

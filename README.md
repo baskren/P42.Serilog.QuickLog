@@ -133,9 +133,14 @@ QLogUno.Init(MainWindow, new QLogUnoOptions
 
 ### Crash reports
 
-Warning, Error, Fatal and NotImplemented events (see `ReportLevels`) open a dialog that offers to copy or share a report. Cancellations and dropped connections are ignored; use `ShouldReport` to ignore more.
+Warning, Error, Fatal and NotImplemented events (see `ReportLevels`) open a dialog that offers to copy or share a report. Events that match any of the `IgnoredReports` are not reported (except `Fatal` ones).
 
 - `AdditionalInformation` adds your application's own sections to the report. It is called when the event is logged, on the thread that logged it, so it must not wait for the UI thread.
+- `IgnoredReports` starts with the filters in `EventFilters` (cancellations, dropped connections and two framework issues). Change it before calling `Init`:
+  ```csharp
+  options.IgnoredReports.Add(e => e.Title == "Service Error");
+  options.IgnoredReports.Remove(EventFilters.IsInvokeHandlerInvalidCast);
+  ```
 - A `Fatal` event is saved, and reported the next time the application starts.
 - Unhandled exceptions are only reported if your application passes them to `QLog.Fatal`, or if you set `CaptureUnhandledExceptions = true`. Do not do both.
 - `Init` removes `ReportLevels` from `QLog.SilentLevels`.
