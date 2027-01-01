@@ -1,0 +1,26 @@
+<Project Sdk="Uno.Sdk">
+  <!-- UI tests of P42.Uno.Serilog.QuickLog, as an application that tests itself: see README.md -->
+  <PropertyGroup>
+    <TargetFrameworks>net11.0-desktop;net11.0-browserwasm</TargetFrameworks>
+    <OutputType>Exe</OutputType>
+    <UnoSingleProject>true</UnoSingleProject>
+    <!-- Not the project's name: in a P42.Uno.* namespace, "Uno" would mean P42.Uno -->
+    <RootNamespace>QuickLogUiTests</RootNamespace>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <!-- Reflection on the library's internals: LinkerConfig.xml keeps them -->
+    <NoWarn>$(NoWarn);IL2026;IL2075</NoWarn>
+
+    <ApplicationTitle>QuickLog UI Tests</ApplicationTitle>
+    <ApplicationId>com.p42.quicklog.uitests</ApplicationId>
+    <ApplicationDisplayVersion>1.0</ApplicationDisplayVersion>
+    <ApplicationVersion>1</ApplicationVersion>
+    <ApplicationPublisher>P42</ApplicationPublisher>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\P42.Uno.Serilog.QuickLog\P42.Uno.Serilog.QuickLog.csproj" />
+  </ItemGroup>
+
+</Project>

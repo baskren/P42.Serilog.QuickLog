@@ -1,0 +1,10 @@
+{
+  "background_color": "#ffffff",
+  "description": "QuickLog UI Tests",
+  "display": "standalone",
+  "name": "QuickLog UI Tests",
+  "short_name": "QuickLog UI Tests",
+  "start_url": "/index.html",
+  "theme_color": "#ffffff",
+  "scope": "/"
+}

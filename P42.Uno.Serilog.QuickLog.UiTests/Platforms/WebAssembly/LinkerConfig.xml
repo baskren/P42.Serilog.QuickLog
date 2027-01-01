@@ -1,0 +1,5 @@
+<linker>
+  <assembly fullname="P42.Uno.Serilog.QuickLog.UiTests" />
+  <!-- The tests use its internals by reflection -->
+  <assembly fullname="P42.Uno.Serilog.QuickLog" />
+</linker>

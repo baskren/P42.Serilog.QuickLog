@@ -9,6 +9,8 @@ Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "P42.Serilog.QuickLog", "P42
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "P42.Uno.Serilog.QuickLog", "P42.Uno.Serilog.QuickLog\P42.Uno.Serilog.QuickLog.csproj", "{D4DD3547-5F03-43BD-9CAF-D34FD8E54C0F}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "P42.Uno.Serilog.QuickLog.UiTests", "P42.Uno.Serilog.QuickLog.UiTests\P42.Uno.Serilog.QuickLog.UiTests.csproj", "{CCC92DB2-59C4-4E46-9E3C-4636ABECBC45}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -27,6 +29,10 @@ Global
 		{D4DD3547-5F03-43BD-9CAF-D34FD8E54C0F}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{D4DD3547-5F03-43BD-9CAF-D34FD8E54C0F}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{D4DD3547-5F03-43BD-9CAF-D34FD8E54C0F}.Release|Any CPU.Build.0 = Release|Any CPU
+		{CCC92DB2-59C4-4E46-9E3C-4636ABECBC45}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{CCC92DB2-59C4-4E46-9E3C-4636ABECBC45}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{CCC92DB2-59C4-4E46-9E3C-4636ABECBC45}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{CCC92DB2-59C4-4E46-9E3C-4636ABECBC45}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
